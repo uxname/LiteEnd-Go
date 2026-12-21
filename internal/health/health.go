@@ -155,6 +155,7 @@ func (c *Checker) Ready() http.HandlerFunc {
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(code)
+		//nolint:errchkjson // the status line is already sent; a failed write only means the client went away
 		_ = json.NewEncoder(w).Encode(resp)
 	}
 }

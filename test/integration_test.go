@@ -86,7 +86,7 @@ func TestMain(m *testing.M) {
 	ctx := context.Background()
 
 	pgC, err := tcpostgres.Run(
-		ctx, "postgres:18.6-alpine@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5",
+		ctx, "postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b",
 		tcpostgres.WithDatabase("postgres"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword(pgPassword),
@@ -95,7 +95,7 @@ func TestMain(m *testing.M) {
 		),
 	)
 	must(err)
-	rdC, err := tcredis.Run(ctx, "redis:8.8-alpine@sha256:ab669f1420eaa05360a417b24f3bd210c9272e2c79a4bb35d3e50b4bfd50dbee")
+	rdC, err := tcredis.Run(ctx, "redis:8.8-alpine@sha256:4b830f6ad71812b89ad3b7763b41db50258020b466deed3be33cfd60b40a0180")
 	must(err)
 	s3C, err := testcontainers.Run(
 		ctx, s3Image,

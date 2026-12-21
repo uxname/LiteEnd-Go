@@ -275,7 +275,6 @@ func TestLoad_PoolAndProxyOverridden(t *testing.T) {
 
 // --- file links -------------------------------------------------------------
 
-//nolint:paralleltest // setRequiredEnv calls t.Setenv, which rules out t.Parallel
 func TestLoad_FilesArePrivateByDefault(t *testing.T) {
 	setRequiredEnv(t)
 
