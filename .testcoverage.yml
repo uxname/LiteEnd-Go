@@ -30,7 +30,7 @@ threshold:
   total: 85
 
 # Floors sit 1-3 points under the real numbers of the calibration run (total
-# 86.8%, 2026-11-01, Go 1.27.3). Recalibrated, not lowered: Go 1.27.3 counts a
+# 86.8%, 2026-11-01, Go 1.27.3; measured again on Go 1.27.5, 2026-12-21: the same 1085 of 1250). Recalibrated, not lowered: Go 1.27.3 counts a
 # multi-line statement (a struct literal over nine lines) as one statement where
 # 1.27.1 counted five, so the same code and tests that measured 88.0% on 1.27.1
 # measure 85.8% on 1.27.3, with the same blocks hit and missed. app, db and graph

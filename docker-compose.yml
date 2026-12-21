@@ -109,7 +109,7 @@ services:
     # Dockerfile — one source of truth, honored by plain `docker run` too.
 
   db:
-    image: postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     <<: *common-restart-policy
     deploy:
       <<: *db-resources
@@ -132,7 +132,7 @@ services:
       retries: 5
 
   redis:
-    image: redis:8.8-alpine@sha256:4b830f6ad71812b89ad3b7763b41db50258020b466deed3be33cfd60b40a0180
+    image: redis:8.12-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     <<: *common-restart-policy
     deploy:
       <<: *small-resources
@@ -155,7 +155,7 @@ services:
   # S3-compatible object storage for uploaded files. Every replica of the app
   # writes here, so a file stored by one is readable through all of them.
   garage:
-    image: dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
+    image: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
     <<: *common-restart-policy
     deploy:
       <<: *db-resources
@@ -198,7 +198,7 @@ services:
   # for `type: image` mounts). Every step is skipped when it is already there,
   # so a restart or an `up` on an existing volume is a no-op.
   garage-init:
-    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    image: alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
     restart: "no"
     deploy:
       <<: *small-resources
@@ -214,7 +214,7 @@ services:
         target: /etc/garage.toml
     volumes:
       - type: image
-        source: dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5
+        source: dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013
         target: /garage-image
       # Read-only: the CLI only needs this node's public key from here to
       # address the node over RPC.
@@ -290,7 +290,7 @@ services:
   # RedisInsight: official Redis GUI. RI_REDIS_* pre-configures the "liteend"
   # connection (visible after accepting the one-time EULA prompt).
   redis_studio:
-    image: redis/redisinsight:3.8.0@sha256:b5e19ee240abef6edb435871b90ff8a210995422e8e018ab61c0339d318a1f84
+    image: redis/redisinsight:3.12.0@sha256:5a3015f1e220c8e3ffe9c4cab0677e118880a885ca584244fcc8c90a74b0e13f
     <<: *common-restart-policy
     deploy:
       <<: *small-resources

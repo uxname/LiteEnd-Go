@@ -53,7 +53,7 @@ var (
 // minio-go. Garage dictates the key shape: the id is "GK" + 24 hex digits, the
 // secret 64 hex digits. All zeros, so no secret scanner mistakes them for real.
 const (
-	s3Image     = "dxflrs/garage:v2.5.0@sha256:677e5b758e4425a325b811c425c026bf35a4bf42f7ddbaa773de3f4fd779a5a5"
+	s3Image     = "dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013"
 	s3AccessKey = "GK000000000000000000000000"
 	s3SecretKey = "0000000000000000000000000000000000000000000000000000000000000000"
 	s3Bucket    = "uploads"
@@ -86,7 +86,7 @@ func TestMain(m *testing.M) {
 	ctx := context.Background()
 
 	pgC, err := tcpostgres.Run(
-		ctx, "postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b",
+		ctx, "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
 		tcpostgres.WithDatabase("postgres"),
 		tcpostgres.WithUsername("postgres"),
 		tcpostgres.WithPassword(pgPassword),
@@ -95,7 +95,7 @@ func TestMain(m *testing.M) {
 		),
 	)
 	must(err)
-	rdC, err := tcredis.Run(ctx, "redis:8.8-alpine@sha256:4b830f6ad71812b89ad3b7763b41db50258020b466deed3be33cfd60b40a0180")
+	rdC, err := tcredis.Run(ctx, "redis:8.12-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2")
 	must(err)
 	s3C, err := testcontainers.Run(
 		ctx, s3Image,
