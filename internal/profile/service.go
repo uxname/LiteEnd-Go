@@ -59,7 +59,6 @@ func cacheKey(sub string) string { return config.ProfileCacheKeyPrefix + sub }
 // FindOrCreateBySub returns the profile for an OIDC subject, creating it if
 // absent. Results are cached in Redis for ProfileCacheTTL.
 func (s *Service) FindOrCreateBySub(ctx context.Context, sub string) (sqlc.Profile, error) {
-	// docc:begin auth#^AUT-4@emrv ~mrb9
 	if p, ok := s.fromCache(ctx, sub); ok {
 		return p, nil
 	}
@@ -76,7 +75,6 @@ func (s *Service) FindOrCreateBySub(ctx context.Context, sub string) (sqlc.Profi
 
 	s.toCache(ctx, p)
 	return p, nil
-	// docc:end
 }
 
 // create inserts the profile for sub. The find-or-create race — a concurrent
@@ -142,7 +140,6 @@ type UpdateParams struct {
 // Update applies a partial update by profile id, then invalidates the cache so
 // subsequent reads reflect the change (prevents stale-cache after update).
 func (s *Service) Update(ctx context.Context, id int32, sub string, in UpdateParams) (sqlc.Profile, error) {
-	// docc:begin profile#^PRO-4@y2ug ~mq55
 	// A nil field keeps its value; an empty or blank one is stored as NULL, "not set" —
 	// the SQL does it (UpdateProfile in db/queries/profile.sql), so every caller gets it.
 	p, err := s.q.UpdateProfile(ctx, sqlc.UpdateProfileParams{
@@ -151,7 +148,6 @@ func (s *Service) Update(ctx context.Context, id int32, sub string, in UpdatePar
 		DisplayName: in.DisplayName,
 		Bio:         in.Bio,
 	})
-	// docc:end
 	if err != nil {
 		return sqlc.Profile{}, fmt.Errorf("update profile: %w", err)
 	}
