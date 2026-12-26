@@ -17,7 +17,7 @@ import (
 	appredis "github.com/uxname/liteend-go/internal/redis"
 )
 
-// Allower spends one event of a named budget; *Limiter is the implementation.
+// Allower spends one event of a named budget; *redis.Limiter is the implementation.
 type Allower interface {
 	Allow(ctx context.Context, key string) (allowed bool, retryAfter time.Duration)
 }
@@ -27,7 +27,19 @@ type Allower interface {
 // For /upload and /graphql the key is "auth:{ip}", otherwise the bare IP,
 // matching the TypeScript keyGenerator.
 func RateLimit(rdb *redis.Client) func(http.Handler) http.Handler {
-	return throttle(appredis.NewLimiter(rdb, config.RateLimitMax, config.RateLimitWindow), RateKey)
+	limit := throttle(appredis.NewLimiter(rdb, config.RateLimitMax, config.RateLimitWindow), RateKey)
+	return func(next http.Handler) http.Handler {
+		limited := limit(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Probes are not client traffic: /livez must answer without Redis, and
+			// every replica's /readyz polls would share the proxy's one bucket.
+			if r.URL.Path == "/livez" || r.URL.Path == "/readyz" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			limited.ServeHTTP(w, r)
+		})
+	}
 }
 
 // PerIP charges every request to the client address's own budget under scope,

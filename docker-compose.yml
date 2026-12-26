@@ -71,7 +71,8 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY}
       S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:?set S3_PUBLIC_BASE_URL (public link prefix the browser resolves)}
       CORS_ORIGIN: ${CORS_ORIGIN:?set CORS_ORIGIN (comma-separated origins, must include the frontend one)}
-      PORT: ${PORT:-4000}
+      # The container always listens on 4000; PORT picks the host side below.
+      PORT: 4000
       NODE_ENV: ${NODE_ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
@@ -94,7 +95,7 @@ services:
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
     ports:
-      - "127.0.0.1:${PORT:-4000}:${PORT:-4000}"
+      - "127.0.0.1:${PORT:-4000}:4000"
     networks:
       - liteend-net
     logging: *common-logging

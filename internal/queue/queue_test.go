@@ -34,6 +34,17 @@ func TestHandleTest_ProcessesValidPayload(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// A job past its deadline or cancelled by an operator stops, and asynq must learn
+// it did not finish. (A shutdown does not cancel ctx: asynq waits 8 s, then
+// re-queues the job.)
+func TestHandleTest_StopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	task := asynq.NewTask(TaskTypeTest, []byte(`{"message":"hi"}`))
+	require.ErrorIs(t, testWorker().handleTest(ctx, task), context.Canceled)
+}
+
 // The task id deduplicates per caller (one user's message must not silently
 // swallow another user's) and never carries the raw message, which would
 // otherwise land in every job log line as task_id.

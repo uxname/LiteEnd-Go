@@ -21,6 +21,12 @@ services:
   app:
     image: "${IMAGE_REGISTRY:-}liteend:${IMAGE_TAG:-latest}"
     restart: unless-stopped
+    # The app writes nothing to disk and needs no Linux capability.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # 15 s for open requests + 8 s for running jobs; Docker kills after 10 s by default.
+    stop_grace_period: 30s
     deploy:
       resources:
         limits:
@@ -33,8 +39,8 @@ services:
     # Interpolation reads shell vars first, then the project-dir .env, so both
     # sources feed the same ${VAR}. Required-in-production vars use ":?" so a
     # half-configured host fails LOUDLY at compose time instead of booting an
-    # app that cannot authenticate anything. Vars not listed here ride in only
-    # via .env (optional tuning — see .env.example).
+    # app that cannot authenticate anything. Every variable of internal/config is
+    # listed, bar the dev dashboards' ports; TestEnvIsWiredEverywhere checks it.
     env_file:
       - path: .env
         required: false
@@ -45,16 +51,17 @@ services:
       # callers as ADMIN, while looking like production. Literal values here beat
       # both the env_file and interpolation.
       NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
       OIDC_MOCK_ENABLED: "false"
       # Empty CORS_ORIGIN allows every origin OUTSIDE production (the silent
       # wrong-environment trap) — refuse to render without an explicit list.
       CORS_ORIGIN: ${CORS_ORIGIN:?set CORS_ORIGIN (comma-separated origins)}
-      DATABASE_HOST: ${DATABASE_HOST:-localhost}
+      DATABASE_HOST: ${DATABASE_HOST:?set DATABASE_HOST}
       DATABASE_PORT: ${DATABASE_PORT:-5432}
       DATABASE_USER: ${DATABASE_USER:-postgres}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD}
       DATABASE_NAME: ${DATABASE_NAME:-postgres}
-      REDIS_HOST: ${REDIS_HOST:-localhost}
+      REDIS_HOST: ${REDIS_HOST:?set REDIS_HOST}
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       OIDC_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER}
@@ -63,7 +70,7 @@ services:
       # Basic Auth of the dev pages (/playground, /dev, /docs, /openapi.yaml),
       # which ship in production. The app refuses to boot on the admin default.
       ADMIN_USER: ${ADMIN_USER:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD (not admin)}
       # Uploaded files live in the object store, the only place every copy can
       # reach. S3_ENDPOINT is the storage address as the APP sees it (inside the
       # network); S3_PUBLIC_BASE_URL is the link prefix as the BROWSER sees it

@@ -146,9 +146,8 @@ func (ps *PubSub) safeDispatch(ctx context.Context, channel, payload string) {
 }
 
 // dispatch decodes one event and hands it to the owner's local subscribers.
-// A subscriber whose buffer is still full is skipped rather than waited for:
-// the event is the profile's latest state, and one slow reader must not stall
-// delivery to everybody else.
+// An event a slow subscriber has not read yet is replaced, not waited for: only
+// the latest state matters, and one slow reader must not stall the rest.
 func (ps *PubSub) dispatch(channel, payload string) {
 	raw, ok := strings.CutPrefix(channel, profileChannel+":")
 	if !ok {
@@ -167,8 +166,9 @@ func (ps *PubSub) dispatch(channel, payload string) {
 	defer ps.mu.Unlock()
 	for out := range ps.subs[int32(id)] {
 		select {
-		case out <- p:
+		case <-out: // unread and now outdated
 		default:
 		}
+		out <- p // never blocks: only dispatch sends, under mu, and there is room now
 	}
 }

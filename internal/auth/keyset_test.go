@@ -1,9 +1,11 @@
 package auth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -12,7 +14,11 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/uxname/liteend-go/internal/config"
+	"github.com/uxname/liteend-go/internal/db/sqlc"
 )
 
 // jwksServer serves a swappable JWKS and counts how often it is fetched.
@@ -171,4 +177,141 @@ func TestCachedKeySet_DropsARemovedKeyAfterMaxAge(t *testing.T) {
 	_, err = ks.VerifySignature(t.Context(), oldKey.sign(t))
 
 	require.Error(t, err)
+}
+
+// The token that arrives while another one's refetch is in flight must not be
+// checked against the outdated set: two at once would let a removed key in.
+func TestCachedKeySet_RemovedKeyIsRefusedWhileTheRefetchIsInFlight(t *testing.T) {
+	t.Parallel()
+	oldKey, newKey := newSigningKey(t, "old"), newSigningKey(t, "new")
+	srv := newJWKSServer(t)
+	srv.serve(t, oldKey)
+	ks := testKeySet(srv.url, time.Hour)
+	token := oldKey.sign(t)
+	_, err := ks.VerifySignature(t.Context(), token)
+	require.NoError(t, err)
+	srv.serve(t, newKey)
+	long := time.Now().Add(-time.Hour)
+	ks.loadedAt, ks.fetchedAt = long, long
+
+	srv.mu.Lock() // holds the IdP's answer back until every token has arrived
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			_, err := ks.VerifySignature(t.Context(), token)
+			assert.Error(t, err)
+		})
+	}
+	time.Sleep(100 * time.Millisecond)
+	srv.mu.Unlock()
+	wg.Wait()
+}
+
+// hangingJWKS never answers until the test ends.
+func hangingJWKS(t *testing.T) string {
+	t.Helper()
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-stop:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(stop); srv.Close() })
+	return srv.URL
+}
+
+func TestCachedKeySet_HungIdPDoesNotQueueKnownKeys(t *testing.T) {
+	t.Parallel()
+	good := newSigningKey(t, "good")
+	srv := newJWKSServer(t)
+	srv.serve(t, good)
+	ks := testKeySet(srv.url, time.Hour)
+	token := good.sign(t)
+	_, err := ks.VerifySignature(t.Context(), token)
+	require.NoError(t, err)
+	ks.uri, ks.loadedAt, ks.fetchedAt = hangingJWKS(t), time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)
+
+	start := time.Now()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			_, err := ks.VerifySignature(t.Context(), token)
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+
+	require.Less(t, time.Since(start), 1500*time.Millisecond, "one client timeout, not eight")
+
+	// The IdP is known to be down now: while one token retries, the rest go on.
+	wg.Go(func() { _, _ = ks.VerifySignature(t.Context(), token) })
+	time.Sleep(50 * time.Millisecond)
+	start = time.Now()
+	_, err = ks.VerifySignature(t.Context(), token)
+	require.NoError(t, err)
+	require.Less(t, time.Since(start), 500*time.Millisecond)
+	wg.Wait()
+}
+
+func TestCachedKeySet_CallerHangingUpDoesNotLoseTheFetch(t *testing.T) {
+	t.Parallel()
+	oldKey, newKey := newSigningKey(t, "old"), newSigningKey(t, "new")
+	srv := newJWKSServer(t)
+	srv.serve(t, oldKey)
+	ks := testKeySet(srv.url, time.Hour)
+	_, err := ks.VerifySignature(t.Context(), oldKey.sign(t))
+	require.NoError(t, err)
+	srv.serve(t, newKey)
+	ks.fetchedAt = time.Now().Add(-2 * time.Hour)
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, _ = ks.VerifySignature(gone, newKey.sign(t))
+	_, err = ks.VerifySignature(t.Context(), newKey.sign(t))
+
+	require.NoError(t, err)
+}
+
+// An outage is 503 (retry); 401 makes a client sign the user out.
+func TestRequireAuth_OutageIs503(t *testing.T) {
+	t.Parallel()
+	key := newSigningKey(t, "k")
+	srv := newJWKSServer(t)
+	srv.serve(t, key)
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key.priv, KeyID: "k"}}, nil)
+	require.NoError(t, err)
+	signed, err := signer.Sign([]byte(`{"iss":"i","aud":"a","sub":"u","exp":9999999999}`))
+	require.NoError(t, err)
+	token, err := signed.CompactSerialize()
+	require.NoError(t, err)
+
+	for name, c := range map[string]struct {
+		jwks     string
+		profiles Profiles
+	}{
+		"idp down": {"http://127.0.0.1:1/jwks", fakeProfiles{}},
+		"db down":  {srv.url, dbDownProfiles{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mw := NewMiddleware(NewVerifier(&config.Config{OIDCIssuer: "i", OIDCAudience: "a", OIDCJWKSURI: c.jwks}), c.profiles, false)
+			req := httptest.NewRequest(http.MethodPost, "/upload", nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			mw.RequireAuth(http.NotFoundHandler()).ServeHTTP(rec, req)
+			require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+
+			mw.Optional(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				_, err := Require(r.Context())
+				assert.ErrorIs(t, err, ErrUnavailable)
+			})).ServeHTTP(httptest.NewRecorder(), req)
+		})
+	}
+}
+
+type dbDownProfiles struct{ fakeProfiles }
+
+func (dbDownProfiles) FindOrCreateBySub(context.Context, string) (sqlc.Profile, error) {
+	return sqlc.Profile{}, errors.New("connection refused")
 }

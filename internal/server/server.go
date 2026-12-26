@@ -32,7 +32,7 @@ func New(cfg *config.Config, log *slog.Logger, rdb *redis.Client) *Server {
 	r := chi.NewRouter()
 
 	// Order: request-id → context-logger → real-ip → logging → recovery →
-	// secure-headers → compression → rate-limit → CORS → body-limit.
+	// secure-headers → compression → CORS → rate-limit → body-limit.
 	//
 	// RequestLogger must wrap Recoverer, not the other way round: a panic
 	// unwinds past every logging call above it, so with the recoverer on the
@@ -47,9 +47,6 @@ func New(cfg *config.Config, log *slog.Logger, rdb *redis.Client) *Server {
 	r.Use(appmw.Recoverer(log))
 	r.Use(appmw.SecureHeaders(cfg.IsProduction()))
 	r.Use(chimw.Compress(5))
-	if rdb != nil {
-		r.Use(appmw.RateLimit(rdb))
-	}
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   cfg.CORSOrigin,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
@@ -58,6 +55,10 @@ func New(cfg *config.Config, log *slog.Logger, rdb *redis.Client) *Server {
 		AllowCredentials: true,
 		MaxAge:           300,
 	}))
+	// After CORS: a 429 needs its headers too, or the browser hides it from the page.
+	if rdb != nil {
+		r.Use(appmw.RateLimit(rdb))
+	}
 	r.Use(chimw.RequestSize(config.BodyLimit))
 
 	// Catch-all 404 (mirrors AppController).

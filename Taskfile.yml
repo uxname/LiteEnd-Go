@@ -70,7 +70,14 @@ tasks:
       # bodies are out of the diff scope below).
       - go tool github.com/golangci/golangci-lint/v2/cmd/golangci-lint fmt internal/db/sqlc internal/graph/generated internal/graph/model internal/graph/resolver
       - go tool mvdan.cc/gofumpt -w internal/db/sqlc internal/graph/generated internal/graph/model internal/graph/resolver
-      - git diff --exit-code -- internal/db/sqlc internal/graph/generated internal/graph/model/models_gen.go || (echo "Generated code is stale — run 'task gen' and commit" && exit 1)
+      # The diff is against the index and cannot see a generated file git does not
+      # know yet, hence the second half.
+      - cmd: |
+          if ! git diff --exit-code -- internal/db/sqlc internal/graph/generated internal/graph/model/models_gen.go ||
+            git ls-files --others --exclude-standard -- internal/db/sqlc internal/graph/generated internal/graph/model | grep .; then
+            echo "Generated code is stale or not staged — run 'task gen', then 'git add' its output"
+            exit 1
+          fi
 
   # ==========================================================================
   # Quality gates — pre-commit runs `check`, pre-push runs test:cov + vuln + secrets:history
@@ -150,7 +157,7 @@ tasks:
             exit 0
           fi
           for f in docker-compose.prod.yml docker-compose.yml; do
-            env CORS_ORIGIN=dummy DATABASE_PASSWORD=dummy OIDC_ISSUER=dummy OIDC_AUDIENCE=dummy OIDC_JWKS_URI=dummy \
+            env CORS_ORIGIN=dummy DATABASE_HOST=dummy DATABASE_PASSWORD=dummy REDIS_HOST=dummy ADMIN_PASSWORD=dummy OIDC_ISSUER=dummy OIDC_AUDIENCE=dummy OIDC_JWKS_URI=dummy \
               S3_ENDPOINT=dummy S3_ACCESS_KEY_ID=dummy S3_SECRET_ACCESS_KEY=dummy S3_PUBLIC_BASE_URL=dummy \
               docker compose -f "$f" config -q
           done
@@ -192,10 +199,11 @@ tasks:
   # ==========================================================================
 
   db:migrate:
-    desc: Apply database migrations with goose (URL built from DATABASE_* in .env)
+    desc: Apply database migrations with goose (DATABASE_* from the environment or .env)
     dotenv: ['.env']
     cmds:
-      - go tool github.com/pressly/goose/v3/cmd/goose -dir db/migrations postgres "postgres://${DATABASE_USER}:${DATABASE_PASSWORD}@${DATABASE_HOST}:${DATABASE_PORT}/${DATABASE_NAME}?sslmode=disable" up
+      # PG* variables, not a postgres:// URL: a password with #, / or @ breaks the URL.
+      - PGHOST="${DATABASE_HOST}" PGPORT="${DATABASE_PORT}" PGUSER="${DATABASE_USER}" PGPASSWORD="${DATABASE_PASSWORD}" PGDATABASE="${DATABASE_NAME}" go tool github.com/pressly/goose/v3/cmd/goose -dir db/migrations postgres "sslmode=disable" up
 
   db:reset:
     desc: Drop and recreate the dev database (DESTROYS local DB data)

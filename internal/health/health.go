@@ -121,9 +121,6 @@ func Live() http.HandlerFunc {
 // alongside them but never judged — see the comment in the body.
 func (c *Checker) Ready() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r == nil {
-			return
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), config.HealthCheckTimeout)
 		defer cancel()
 

@@ -43,7 +43,8 @@ Then open <http://localhost:4000/playground> (login: `admin` / `admin`).
 ---
 
 - **Dev login is mocked by default** (`OIDC_MOCK_ENABLED=true`) — no real token
-  needed. Send header `x-mock-sub: <id>` to act as a specific user.
+  needed: you act as one built-in user with `USER` and `ADMIN`. To act as somebody
+  else: [How you log in](#how-you-log-in-dev-vs-real).
 - **On Arch Linux:** the `task` runner is the `go-task` package. Run `go-task`
   wherever this file says `task`.
 - **The schema updates itself.** The app applies its own migrations at startup
@@ -91,7 +92,7 @@ Read [AGENTS.md](AGENTS.md) once you want the deeper "why" behind the rules.
 | Area | What it does |
 |---|---|
 | GraphQL | `me`, `updateProfile`, `addTestJob`, admin-only `debug`/`echo`/`testTranslation`, and a `profileUpdated` live subscription (WebSocket) |
-| REST | `POST /upload` (login required, images only, ≤5 MB, ≤10 files; the file goes to object storage and you get its public URL back), plus the probes `GET /livez` and `GET /readyz` |
+| REST | `POST /upload` (login required, images only, ≤5 MB, ≤10 files; the file goes to object storage and you get a link back, signed and short-lived by default), plus the probes `GET /livez` and `GET /readyz` |
 | Login | OIDC/JWT checked against the provider's keys (JWKS); creates a profile on first login; roles come from the database; dev mock mode |
 | Jobs | an asynq "test" queue with retries and de-duplication (dashboard: Asynqmon) |
 | Translations | en/ru, chosen by the `Accept-Language` header, English as fallback |
@@ -173,8 +174,10 @@ Run `task --list` to see them all. The ones you'll use most:
 ## How you log in (dev vs real)
 
 - **Dev (default):** `OIDC_MOCK_ENABLED=true`. You're automatically a fake user
-  with `USER` and `ADMIN` roles — no token needed. Add header `x-mock-sub: alice`
-  to pretend to be a specific person.
+  with `USER` and `ADMIN` roles — no token needed. Header `x-mock-sub: alice` makes you
+  another person **only if that profile exists**; otherwise you silently stay the
+  default admin. Create it once (role `USER`), e.g. in pgweb:
+  `INSERT INTO profiles (oidc_sub) VALUES ('alice');`
 - **Real:** set `OIDC_MOCK_ENABLED=false` and point `OIDC_ISSUER`,
   `OIDC_AUDIENCE`, and `OIDC_JWKS_URI` at your provider (e.g. Logto). The app then
   checks the JWT the frontend sends. See `.env.example` for a worked example.
@@ -186,7 +189,7 @@ All settings come from environment variables (see `.env.example`). The important
 | Variable | Meaning |
 |---|---|
 | `PORT` | which port the app listens on (default 4000) |
-| `NODE_ENV` | **set it to exactly `production` in production.** That one value refuses `OIDC_MOCK_ENABLED`, requires a non-empty `CORS_ORIGIN`, and turns off GraphQL introspection and internal error messages. Default `development`; anything else (including `staging`) counts as non-production |
+| `NODE_ENV` | **set it to exactly `production` in production.** That one value refuses `OIDC_MOCK_ENABLED`, requires a non-empty `CORS_ORIGIN`, and turns off GraphQL introspection and internal error messages. Default `development`; anything but `development`, `test` or `production` stops the boot, so run staging as `production` |
 | `CORS_ORIGIN` | comma-separated list of allowed frontend origins — gates **both** HTTP CORS and the GraphQL WebSocket handshake |
 | `DATABASE_*` | Postgres connection |
 | `REDIS_*` | Redis connection |
@@ -194,7 +197,7 @@ All settings come from environment variables (see `.env.example`). The important
 | `OIDC_MOCK_ENABLED` | dev-only login bypass (refused in production) |
 | `ADMIN_USER` / `ADMIN_PASSWORD` | login for the dashboards and dev pages |
 | `S3_ENDPOINT` | where **the app** reaches the object storage, from inside the network |
-| `S3_PUBLIC_BASE_URL` | where **the browser** downloads files from, bucket name included — a file's URL is this plus `/` plus its object key |
+| `S3_PUBLIC_BASE_URL` | where **the browser** downloads files from — a file's URL is this plus `/` plus its object key. Its shape depends on `FILE_VISIBILITY`: see `.env.example` |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `S3_BUCKET` / `S3_USE_SSL` | the rest of the storage credentials (`S3_BUCKET` defaults to `uploads`; set `S3_USE_SSL=true` only when the endpoint is https) |
 | `DB_POOL_MAX` | database connections **one copy** may open (default 10) — see below |
 | `TRUSTED_PROXY_HOPS` | how many reverse proxies stand in front of the app (default 1) — see below |
@@ -260,7 +263,8 @@ full loop):
 - **A database query:** add it to `db/queries/*.sql`, run `task gen`, then call
   `database.Queries.<Name>`.
 - **A migration:** `task migration:create name=add_something`, edit the new file
-  in `db/migrations/`.
+  in `db/migrations/`. Add first, drop only in the next release: the version before
+  must still work on the new schema.
 
 There's a deeper guide for contributors and AI agents in
 [AGENTS.md](AGENTS.md) — read it before bigger changes.

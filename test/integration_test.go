@@ -24,6 +24,7 @@ import (
 
 	coderws "github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/hibiken/asynq"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -36,6 +37,8 @@ import (
 	"github.com/uxname/liteend-go/internal/config"
 	"github.com/uxname/liteend-go/internal/db"
 	"github.com/uxname/liteend-go/internal/db/sqlc"
+	"github.com/uxname/liteend-go/internal/queue"
+	appredis "github.com/uxname/liteend-go/internal/redis"
 )
 
 var (
@@ -748,4 +751,96 @@ func TestWebsocket_OriginAuthorization(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, conn.Close(coderws.StatusNormalClosure, ""))
 	})
+}
+
+// A 429 the browser cannot read looks like a network failure, and preflights
+// must not spend the budget the real requests need.
+func TestRateLimit_RefusalIsReadableAndProbesAreExempt(t *testing.T) {
+	do := func(method, path string) *http.Response {
+		req, err := http.NewRequestWithContext(t.Context(), method, server.URL+path, nil)
+		require.NoError(t, err)
+		req.Header.Set("Origin", "http://localhost:3000")
+		req.Header.Set("X-Forwarded-For", "198.51.100.77")
+		if method == http.MethodOptions {
+			req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		return resp
+	}
+	for range config.RateLimitMax + 5 {
+		require.Equal(t, http.StatusOK, do(http.MethodOptions, "/favicon.ico").StatusCode)
+		require.Equal(t, http.StatusOK, do(http.MethodGet, "/livez").StatusCode)
+	}
+	require.Equal(t, http.StatusNoContent, do(http.MethodGet, "/favicon.ico").StatusCode)
+	refused := false
+	for range config.RateLimitMax + 20 {
+		if resp := do(http.MethodGet, "/favicon.ico"); resp.StatusCode == http.StatusTooManyRequests {
+			refused = true
+			require.NotEmpty(t, resp.Header.Get("Access-Control-Allow-Origin"))
+			break
+		}
+	}
+	require.True(t, refused)
+}
+
+// A client that hangs up right after the request must still be charged: its
+// cancelled context used to read as a Redis outage, which lets everyone through.
+func TestLimiter_CancelledRequestIsStillCharged(t *testing.T) {
+	rdb := goredis.NewClient(&goredis.Options{
+		Addr: net.JoinHostPort(os.Getenv("REDIS_HOST"), os.Getenv("REDIS_PORT")), DB: 5, ContextTimeoutEnabled: true,
+	})
+	t.Cleanup(func() { _ = rdb.Close() })
+	limiter := appredis.NewLimiter(rdb, 1, time.Hour)
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	first, _ := limiter.Allow(gone, "rl:gone")
+	second, _ := limiter.Allow(gone, "rl:gone")
+
+	require.True(t, first)
+	require.False(t, second)
+}
+
+// With Redis frozen the liveness probe answers at once, and other requests wait
+// for the limiter's own short deadline, not for the driver's.
+func TestFrozenRedis_ProbeAnswersAndRequestsGoOn(t *testing.T) {
+	rdb := goredis.NewClient(&goredis.Options{Addr: net.JoinHostPort(os.Getenv("REDIS_HOST"), os.Getenv("REDIS_PORT"))})
+	t.Cleanup(func() { _ = rdb.Close() })
+	const pause = 3 * time.Second
+	require.NoError(t, rdb.Do(t.Context(), "CLIENT", "PAUSE", pause.Milliseconds(), "ALL").Err())
+	thaw := time.Now().Add(pause)
+	t.Cleanup(func() { time.Sleep(time.Until(thaw)) })
+
+	for path, limit := range map[string]time.Duration{"/livez": 300 * time.Millisecond, "/favicon.ico": 1500 * time.Millisecond} {
+		start := time.Now()
+		resp, err := http.Get(server.URL + path)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		require.Less(t, resp.StatusCode, 300, path)
+		require.Less(t, time.Since(start), limit, path)
+	}
+}
+
+// A job that failed for good is archived under its dedup id for 90 days; the
+// same job asked for again must run, not be reported as a duplicate.
+func TestAddTestJob_RunsAgainAfterFailingForGood(t *testing.T) {
+	// Its own Redis database: the app's worker must not pick the job up.
+	rdb := goredis.NewClient(&goredis.Options{
+		Addr: net.JoinHostPort(os.Getenv("REDIS_HOST"), os.Getenv("REDIS_PORT")), DB: 5,
+	})
+	t.Cleanup(func() { _ = rdb.Close() })
+	client, inspector := queue.NewClient(rdb), asynq.NewInspectorFromRedisClient(rdb)
+	require.NoError(t, client.AddTestJob(t.Context(), 1, "m"))
+	pending, err := inspector.ListPendingTasks("default")
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	require.NoError(t, inspector.ArchiveTask("default", pending[0].ID))
+
+	require.NoError(t, client.AddTestJob(t.Context(), 1, "m"))
+
+	info, err := inspector.GetTaskInfo("default", pending[0].ID)
+	require.NoError(t, err)
+	require.Equal(t, asynq.TaskStatePending, info.State)
 }

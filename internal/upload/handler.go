@@ -9,6 +9,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -20,7 +21,7 @@ import (
 	"github.com/uxname/liteend-go/internal/logger"
 )
 
-// Quota spends one event of a named per-user budget (middleware.Limiter).
+// Quota spends one event of a named per-user budget (redis.Limiter).
 type Quota interface {
 	Allow(ctx context.Context, key string) (allowed bool, retryAfter time.Duration)
 }
@@ -29,11 +30,17 @@ type Quota interface {
 type Handler struct {
 	svc   *Service
 	quota Quota
+
+	mu     sync.Mutex
+	active map[int32]int // uploads being buffered, by user; no zero entries
+	total  int
 }
 
 // NewHandler builds an upload Handler. quota bounds how many files each user
 // may store per period (nil: unlimited).
-func NewHandler(svc *Service, quota Quota) *Handler { return &Handler{svc: svc, quota: quota} }
+func NewHandler(svc *Service, quota Quota) *Handler {
+	return &Handler{svc: svc, quota: quota, active: map[int32]int{}}
+}
 
 // Register mounts the routes. requireAuth wraps POST /upload. Stored files are
 // served by the object store itself, so this app exposes no download route.
@@ -56,6 +63,20 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 		writeErr(r.Context(), w, http.StatusUnauthorized, "Not authenticated", err)
 		return
 	}
+	if code := h.acquire(user.ID); code != 0 {
+		writeErr(r.Context(), w, code, "Too many uploads in progress, try again", nil)
+		return
+	}
+	defer h.release(user.ID)
+	// The server-wide timeouts fit an API call, not a photo on a slow connection.
+	rc := http.NewResponseController(w)
+	now := time.Now()
+	if err := errors.Join(
+		rc.SetReadDeadline(now.Add(config.FileUploadTimeout)),
+		rc.SetWriteDeadline(now.Add(2*config.FileUploadTimeout)),
+	); err != nil {
+		logger.From(r.Context()).Warn("upload deadline not extended", "error", err)
+	}
 	ip := clientip.ClientIP(r)
 	saved, failed := h.readFiles(w, r, mr, "rl:upload:"+strconv.Itoa(int(user.ID)))
 	if failed {
@@ -72,8 +93,8 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 		// undone the one it failed on. Files it committed before that stay stored
 		// and recorded, and the client is still told the batch failed — so a retry
 		// costs a duplicate object, never a broken one. A batch abandoned earlier
-		// than this reached the object store at all (ProcessFile only buffers), so
-		// the failure paths above have nothing to clean up either.
+		// never reached the object store (ProcessFile only buffers), so the failure
+		// paths above have nothing to clean up either.
 		writeErr(r.Context(), w, http.StatusInternalServerError, "Failed to save metadata", err)
 		return
 	}
@@ -86,6 +107,31 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	_, _ = w.Write(body)
+}
+
+// acquire takes one of the replica's upload slots for the user and returns 0, or
+// the status to refuse with: 429 past the user's own share, 503 when all are taken.
+func (h *Handler) acquire(userID int32) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case h.active[userID] >= config.UploadMaxConcurrentPerUser:
+		return http.StatusTooManyRequests
+	case h.total >= config.UploadMaxConcurrent:
+		return http.StatusServiceUnavailable
+	}
+	h.active[userID]++
+	h.total++
+	return 0
+}
+
+func (h *Handler) release(userID int32) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.total--
+	if h.active[userID]--; h.active[userID] == 0 {
+		delete(h.active, userID)
+	}
 }
 
 // readFiles validates every file part of the body, spending one event of
@@ -124,9 +170,7 @@ func (h *Handler) readFiles(
 			}
 		}
 
-		// Enforce per-file size limit (read at most max+1 to detect overflow).
-		limited := io.LimitReader(part, config.UploadMaxFileSize+1)
-		f, err := h.svc.ProcessFile(r.Context(), part.FileName(), part.Header.Get("Content-Type"), limited)
+		f, err := h.svc.ProcessFile(part.FileName(), part.Header.Get("Content-Type"), part)
 		switch {
 		case errors.Is(err, ErrDisallowedMime):
 			continue // skip non-image parts

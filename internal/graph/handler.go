@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -36,11 +37,15 @@ import (
 // valid credentials (4403 mirrors HTTP 403, as graphql-ws clients expect).
 const wsCloseUnauthorized = 4403
 
+// wsCloseTryAgain closes one whose credentials could not be checked (the RFC
+// 6455 registry's "try again later"): graphql-ws clients reconnect after it.
+const wsCloseTryAgain = 1013
+
 var errUnauthorizedSocket = errors.New("unauthorized")
 
 // credsAuthenticator is the slice of auth.Middleware the WebSocket init needs.
 type credsAuthenticator interface {
-	AuthenticateCreds(ctx context.Context, bearer, mockSub string) (*sqlc.Profile, time.Time)
+	AuthenticateCreds(ctx context.Context, bearer, mockSub string) (*sqlc.Profile, time.Time, error)
 }
 
 // wsLimits bounds a WebSocket's lifetime. NewHandler uses the config values;
@@ -51,7 +56,7 @@ type wsLimits struct {
 	tokenGrace  time.Duration // how long a socket may outlive its bearer token
 }
 
-// opLimiter charges one event to a rate budget (middleware.Limiter).
+// opLimiter charges one event to a rate budget (redis.Limiter).
 type opLimiter interface {
 	Allow(ctx context.Context, key string) (allowed bool, retryAfter time.Duration)
 }
@@ -61,6 +66,8 @@ type (
 	rateKeyKey    struct{}
 	wsConnKey     struct{}
 	wsCredsKey    struct{}
+	// subscriptionSlotsKey carries a socket's chan struct{} of live subscriptions.
+	subscriptionSlotsKey struct{}
 )
 
 // wsCreds are the credentials a socket authenticated with, kept so every
@@ -138,8 +145,12 @@ func newHandler(
 		InitFunc: func(ctx context.Context, initPayload transport.InitPayload) (context.Context, *transport.InitPayload, error) {
 			bearer := auth.StripBearer(initPayload.Authorization())
 			mockSub := initPayload.GetString("x-mock-sub")
-			user, expiresAt := mw.AuthenticateCreds(ctx, bearer, mockSub)
-			if user == nil {
+			user, expiresAt, err := mw.AuthenticateCreds(ctx, bearer, mockSub)
+			if errors.Is(err, auth.ErrUnavailable) {
+				ctx = transport.WithWebsocketCloseCode(ctx, wsCloseTryAgain)
+				return transport.AppendCloseReason(ctx, err.Error()), nil, err
+			}
+			if err != nil {
 				// Every operation over a socket needs a user (the one subscription
 				// requires auth; anonymous queries have HTTP), so an anonymous
 				// socket is only ever a held resource. Refuse it at init.
@@ -148,7 +159,7 @@ func newHandler(
 			}
 			ctx = context.WithValue(auth.WithUser(ctx, user), wsConnKey{}, true)
 			ctx = context.WithValue(ctx, wsCredsKey{}, wsCreds{bearer: bearer, mockSub: mockSub})
-			ctx = resolver.WithSubscriptionBudget(ctx, config.WSMaxSubscriptionsPerConn)
+			ctx = context.WithValue(ctx, subscriptionSlotsKey{}, make(chan struct{}, config.WSMaxSubscriptionsPerConn))
 			if !expiresAt.IsZero() {
 				// The socket must not outlive the token that opened it: gqlgen
 				// closes the connection when this context ends.
@@ -169,7 +180,9 @@ func newHandler(
 	// A socket lives for up to its token's lifetime, and roles change in the
 	// database meanwhile: each operation re-resolves the user (through the
 	// profile cache) rather than running on the connection_init snapshot.
-	srv.AroundOperations(refreshWebsocketUser(mw))
+	present := newErrorPresenter(isProd)
+	srv.AroundOperations(refreshWebsocketUser(mw, present))
+	srv.AroundOperations(limitSubscriptions(present))
 
 	// Charged first, before any parse or validation work: an operation that is
 	// then rejected (parse error, over a cap, over complexity) costs a unit too.
@@ -208,15 +221,31 @@ func newHandler(
 	// request-scoped logger instead; the user-facing message is unchanged.
 	srv.SetRecoverFunc(recoverPanic)
 
-	srv.SetErrorPresenter(newErrorPresenter(isProd))
+	srv.SetErrorPresenter(present)
 
 	// Remember the caller's rate key before a possible upgrade: RealIP has
 	// already resolved the client address, and the socket's operations inherit
 	// this request context.
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		ctx := context.WithValue(req.Context(), rateKeyKey{}, middleware.RateKey(req))
-		srv.ServeHTTP(w, req.WithContext(ctx))
+		req = req.WithContext(context.WithValue(req.Context(), rateKeyKey{}, middleware.RateKey(req)))
+		req.Body = oversizeStatus{ReadCloser: req.Body, w: w}
+		srv.ServeHTTP(w, req)
 	})
+}
+
+// oversizeStatus answers 413 as soon as the server's body limit cuts the request
+// off: gqlgen writes its error body with whatever status is set, by default 200.
+type oversizeStatus struct {
+	io.ReadCloser
+	w http.ResponseWriter
+}
+
+func (b oversizeStatus) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+		b.w.WriteHeader(http.StatusRequestEntityTooLarge)
+	}
+	return n, err //nolint:wrapcheck // io.EOF must pass through as is
 }
 
 // queryShapeLimit rejects a raw query that is too long, or that selects too
@@ -231,24 +260,40 @@ func (queryShapeLimit) Validate(graphql.ExecutableSchema) error { return nil }
 
 func (l queryShapeLimit) MutateOperationParameters(_ context.Context, p *graphql.RawParams) *gqlerror.Error {
 	if len(p.Query) > l.maxBytes {
-		return clientError(fmt.Sprintf("query exceeds %d bytes", l.maxBytes), "QUERY_TOO_LARGE",
+		return resolver.ClientError(fmt.Sprintf("query exceeds %d bytes", l.maxBytes), "QUERY_TOO_LARGE",
 			http.StatusRequestEntityTooLarge)
 	}
 	doc, err := parser.ParseQueryWithTokenLimit(&ast.Source{Input: p.Query}, config.GraphQLParserTokenLimit)
 	if err != nil || doc == nil {
 		return nil //nolint:nilerr // not ours to report: gqlgen's own parse returns this error
 	}
-	if n := countFields(doc); n > l.maxFields {
-		return clientError(fmt.Sprintf("query selects %d fields, more than %d", n, l.maxFields), "QUERY_TOO_COMPLEX",
+	if countFields(doc, l.maxFields) > l.maxFields {
+		return resolver.ClientError(fmt.Sprintf("query selects more than %d fields", l.maxFields), "QUERY_TOO_COMPLEX",
 			http.StatusBadRequest)
 	}
 	return nil
 }
 
-// countFields counts every field selection in the document, fragments
-// included (each counted once, as written).
-func countFields(doc *ast.QueryDocument) int {
+// countFields counts the field selections the document expands to: a fragment
+// counts again at every spread, because gqlgen's complexity walk visits it again
+// and a chain of doubled spreads grows exponentially. The count stops just past
+// limit; a fragment no operation reaches counts once, as written.
+func countFields(doc *ast.QueryDocument, limit int) int {
+	fragments := make(map[string]*ast.FragmentDefinition, len(doc.Fragments))
+	for _, f := range doc.Fragments {
+		fragments[f.Name] = f
+	}
+	expanded := map[string]int{}
 	var count func(ast.SelectionSet) int
+	countFragment := func(name string) int {
+		n, seen := expanded[name]
+		if f := fragments[name]; !seen && f != nil {
+			expanded[name] = 0 // a cycle ends here; validation reports it
+			n = count(f.SelectionSet)
+			expanded[name] = n
+		}
+		return n
+	}
 	count = func(set ast.SelectionSet) int {
 		n := 0
 		for _, sel := range set {
@@ -257,6 +302,11 @@ func countFields(doc *ast.QueryDocument) int {
 				n += 1 + count(s.SelectionSet)
 			case *ast.InlineFragment:
 				n += count(s.SelectionSet)
+			case *ast.FragmentSpread:
+				n += countFragment(s.Name)
+			}
+			if n > limit {
+				return limit + 1
 			}
 		}
 		return n
@@ -266,7 +316,9 @@ func countFields(doc *ast.QueryDocument) int {
 		n += count(op.SelectionSet)
 	}
 	for _, f := range doc.Fragments {
-		n += count(f.SelectionSet)
+		if _, seen := expanded[f.Name]; !seen {
+			n += countFragment(f.Name)
+		}
 	}
 	return n
 }
@@ -289,34 +341,57 @@ func (c wsOperationCharge) MutateOperationParameters(ctx context.Context, _ *gra
 	if allowed, _ := c.limiter.Allow(ctx, key); allowed {
 		return nil
 	}
-	return clientError("Too Many Requests", "TOO_MANY_REQUESTS", http.StatusTooManyRequests)
+	return resolver.TooManyRequests()
 }
 
 // refreshWebsocketUser replaces the user of a WebSocket operation with the one
 // its connection's credentials resolve to now. HTTP operations already got a
 // fresh user from the auth middleware on their own request.
-func refreshWebsocketUser(mw credsAuthenticator) graphql.OperationMiddleware {
+func refreshWebsocketUser(mw credsAuthenticator, present graphql.ErrorPresenterFunc) graphql.OperationMiddleware {
 	return func(ctx context.Context, next graphql.OperationHandler) graphql.ResponseHandler {
 		creds, isWS := ctx.Value(wsCredsKey{}).(wsCreds)
 		if !isWS {
 			return next(ctx)
 		}
-		user, _ := mw.AuthenticateCreds(ctx, creds.bearer, creds.mockSub)
-		if user == nil {
-			// OneShot, not a bare response: a WebSocket keeps pulling the
-			// handler until it returns nil, so anything else would loop.
-			return graphql.OneShot(&graphql.Response{Errors: gqlerror.List{
-				clientError("unauthenticated", "UNAUTHENTICATED", http.StatusUnauthorized),
-			}})
+		user, _, err := mw.AuthenticateCreds(ctx, creds.bearer, creds.mockSub)
+		if err != nil {
+			return refuse(present(ctx, err))
 		}
 		return next(auth.WithUser(ctx, user))
 	}
 }
 
-// clientError is a GraphQL error with a client-facing code, which the error
-// presenter neither masks nor logs as internal.
-func clientError(msg, code string, status int) *gqlerror.Error {
-	return &gqlerror.Error{Message: msg, Extensions: map[string]any{"code": code, "statusCode": status}}
+// limitSubscriptions caps the live subscriptions of one socket: each pins
+// goroutines and a listener for as long as the socket lives. Done here, not in
+// the resolvers, so a new subscription cannot forget it. Over plain HTTP a
+// subscription would hold the request open outside this cap, so it is refused.
+func limitSubscriptions(present graphql.ErrorPresenterFunc) graphql.OperationMiddleware {
+	return func(ctx context.Context, next graphql.OperationHandler) graphql.ResponseHandler {
+		if op := graphql.GetOperationContext(ctx).Operation; op == nil || op.Operation != ast.Subscription {
+			return next(ctx)
+		}
+		slots, isWS := ctx.Value(subscriptionSlotsKey{}).(chan struct{})
+		if !isWS {
+			return refuse(present(ctx, resolver.ClientError("subscriptions are served over WebSocket only",
+				"SUBSCRIPTIONS_REQUIRE_WEBSOCKET", http.StatusBadRequest)))
+		}
+		select {
+		case slots <- struct{}{}:
+			context.AfterFunc(ctx, func() { <-slots }) // gqlgen ends ctx with the subscription
+			return next(ctx)
+		default:
+			return refuse(present(ctx, resolver.ClientError("too many active subscriptions on this connection",
+				"TOO_MANY_SUBSCRIPTIONS", http.StatusTooManyRequests)))
+		}
+	}
+}
+
+// refuse answers an operation with one error, already presented: an operation
+// middleware's response bypasses the presenter, which adds the requestId and
+// writes the log line. OneShot, not a bare response: a WebSocket keeps pulling
+// the handler until it returns nil, so anything else would loop.
+func refuse(err *gqlerror.Error) graphql.ResponseHandler {
+	return graphql.OneShot(&graphql.Response{Errors: gqlerror.List{err}})
 }
 
 // recoverPanic turns a recovered resolver panic into a structured, correlated

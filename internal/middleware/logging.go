@@ -36,13 +36,13 @@ func RequestLogger(log *slog.Logger) func(http.Handler) http.Handler {
 
 			log.LogAttrs(
 				r.Context(), statusLevel(ww.Status()), "http_request",
-				slog.String("method", r.Method),
-				slog.String("path", r.URL.Path),
+				slog.String("method", logger.Clip(r.Method)),
+				slog.String("path", logger.Clip(r.URL.Path)),
 				slog.Int("status", ww.Status()),
 				slog.Int("bytes", ww.BytesWritten()),
 				slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 				slog.String("request_id", middleware.GetReqID(r.Context())),
-				slog.String("remote", r.RemoteAddr),
+				slog.String("remote", logger.Clip(r.RemoteAddr)),
 			)
 		})
 	}

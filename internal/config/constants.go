@@ -33,8 +33,9 @@ const (
 	GraphQLQueryCacheSize = 1000
 	// GraphQLMaxQueryBytes caps a raw query before it is parsed or cached.
 	GraphQLMaxQueryBytes = 128 << 10
-	// GraphQLMaxFields caps the field selections of one query (fragments
-	// counted once): validation of repeated selections is quadratic.
+	// GraphQLMaxFields caps the field selections of one query (a fragment
+	// counts at every spread): validation of repeated selections is quadratic, and
+	// the complexity walk re-visits a fragment per spread.
 	GraphQLMaxFields = 500
 	// GraphQLParserTokenLimit caps the tokens the parser reads, bounding the
 	// super-linear validation cost of dense queries.
@@ -106,6 +107,10 @@ const (
 	RedisConnectTimeout = 10 * time.Second
 	RedisRetryMaxDelay  = 3 * time.Second
 	RedisRetryBaseDelay = 200 * time.Millisecond
+	// RedisRequestTimeout bounds a Redis call a request can do without (rate limit,
+	// profile cache, profile events), so a hung Redis slows requests instead of
+	// stalling them.
+	RedisRequestTimeout = 500 * time.Millisecond
 
 	// Database tuning.
 	DBConnectTimeout = 10 * time.Second
@@ -144,6 +149,11 @@ const (
 	UploadMaxFilenameBytes = 255
 	// UploadFilesPerHour is each user's budget of stored files.
 	UploadFilesPerHour = 100
+	// UploadMaxConcurrent caps the uploads one replica buffers in memory at once.
+	UploadMaxConcurrent = 16
+	// UploadMaxConcurrentPerUser is one user's share of them: a slot is held while
+	// the body arrives, so without it one account could occupy a replica for free.
+	UploadMaxConcurrentPerUser = 3
 
 	// File visibility modes, the two values FILE_VISIBILITY takes.
 	// Private is the default: files are reachable only through a signed link.

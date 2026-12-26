@@ -40,6 +40,8 @@ type Querier interface {
 type Cache interface {
 	GetString(ctx context.Context, key string) (string, error)
 	SetString(ctx context.Context, key, value string, ttl time.Duration) error
+	// AddString is SetString for a key that holds nothing yet.
+	AddString(ctx context.Context, key, value string, ttl time.Duration) error
 	Delete(ctx context.Context, keys ...string) error
 }
 
@@ -73,7 +75,7 @@ func (s *Service) FindOrCreateBySub(ctx context.Context, sub string) (sqlc.Profi
 		return sqlc.Profile{}, fmt.Errorf("get profile: %w", err)
 	}
 
-	s.toCache(ctx, p)
+	s.toCache(ctx, p, s.cache.AddString)
 	return p, nil
 }
 
@@ -106,7 +108,7 @@ func (s *Service) FindBySub(ctx context.Context, sub string) (*sqlc.Profile, err
 	if err != nil {
 		return nil, fmt.Errorf("get profile: %w", err)
 	}
-	s.toCache(ctx, p)
+	s.toCache(ctx, p, s.cache.AddString)
 	return &p, nil
 }
 
@@ -154,7 +156,7 @@ func (s *Service) Update(ctx context.Context, id int32, sub string, in UpdatePar
 	// Refresh cache with the new value. The delete is not redundant with the set
 	// below: if that set fails, the old profile must not survive until the TTL.
 	s.invalidate(ctx, sub)
-	s.toCache(ctx, p)
+	s.toCache(ctx, p, s.cache.SetString)
 	return p, nil
 }
 
@@ -183,12 +185,16 @@ func (s *Service) fromCache(ctx context.Context, sub string) (sqlc.Profile, bool
 	return p, true
 }
 
-func (s *Service) toCache(ctx context.Context, p sqlc.Profile) {
+// toCache stores p with put: SetString after a write, AddString after a read, so a
+// read that started before an update cannot put the old profile back over it.
+func (s *Service) toCache(
+	ctx context.Context, p sqlc.Profile, put func(context.Context, string, string, time.Duration) error,
+) {
 	raw, err := json.Marshal(p)
 	if err != nil {
 		return
 	}
-	if err := s.cache.SetString(ctx, cacheKey(p.OidcSub), string(raw), config.ProfileCacheTTL); err != nil {
+	if err := put(ctx, cacheKey(p.OidcSub), string(raw), config.ProfileCacheTTL); err != nil {
 		logger.From(ctx).Warn("profile cache set failed", "error", err)
 	}
 }

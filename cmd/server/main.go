@@ -45,7 +45,7 @@ func main() {
 	slog.SetDefault(logger.New(bootLevel))
 
 	if err := run(); err != nil {
-		slog.Error("application failed to start", "error", err)
+		slog.Error("application exited with an error", "error", err)
 		os.Exit(1)
 	}
 }

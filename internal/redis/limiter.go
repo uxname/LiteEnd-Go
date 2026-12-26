@@ -7,6 +7,7 @@ import (
 	"github.com/go-redis/redis_rate/v10"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/uxname/liteend-go/internal/config"
 	"github.com/uxname/liteend-go/internal/logger"
 )
 
@@ -32,6 +33,10 @@ func NewLimiter(rdb *redis.Client, rate int, period time.Duration) *Limiter {
 // from "nobody hit a limit". One line per event while Redis is down is the
 // intended volume — an unprotected surface should be noisy.
 func (l *Limiter) Allow(ctx context.Context, key string) (allowed bool, retryAfter time.Duration) {
+	// Detached from the client: hanging up must not look like a Redis outage, or
+	// it would skip the budget.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.RedisRequestTimeout)
+	defer cancel()
 	res, err := l.limiter.Allow(ctx, key, l.limit)
 	if err != nil {
 		logger.From(ctx).Warn("rate limiter unavailable, allowing request", "error", err)

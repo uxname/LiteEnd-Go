@@ -109,7 +109,6 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		return nil, err
 	}
 
-	// GraphQL.
 	res := &resolver.Resolver{
 		Profiles: profiles,
 		PubSub:   pubsub,
@@ -119,22 +118,28 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		Files:    uploadSvc,
 		Log:      log,
 	}
-	gqlHandler := graph.NewHandler(res, authMW, rdb.Limiter(config.RateLimitMax, config.RateLimitWindow),
-		cfg.IsProduction(), cfg.CORSOrigin)
+	mountRoutes(srv.Router(), routes(cfg, database, rdb, authMW, translator, res, uploadSvc))
 
-	mountRoutes(srv.Router(), routeDeps{
-		live:       health.Live(),
-		ready:      health.New(database, rdb).Ready(),
-		graphql:    gqlHandler,
+	app.Server = srv
+	return app, nil
+}
+
+// routes turns the assembled services into the handlers mountRoutes registers.
+func routes(
+	cfg *config.Config, database *db.DB, rdb *redis.Client, authMW *auth.Middleware,
+	translator *appi18n.Translator, res *resolver.Resolver, uploadSvc *upload.Service,
+) routeDeps {
+	return routeDeps{
+		live:  health.Live(),
+		ready: health.New(database, rdb).Ready(),
+		graphql: graph.NewHandler(res, authMW, rdb.Limiter(config.RateLimitMax, config.RateLimitWindow),
+			cfg.IsProduction(), cfg.CORSOrigin),
 		graphqlMW:  []func(http.Handler) http.Handler{translator.Middleware, authMW.Optional},
 		upload:     upload.NewHandler(uploadSvc, rdb.Limiter(config.UploadFilesPerHour, time.Hour)),
 		uploadAuth: authMW.RequireAuth,
 		devAuth:    devGate(rdb.Limiter(config.DevPagesRateLimit, time.Minute), cfg),
 		devLinks:   devLinks(cfg),
-	})
-
-	app.Server = srv
-	return app, nil
+	}
 }
 
 // routeDeps carries the handlers and middleware that mountRoutes needs. It
@@ -151,8 +156,6 @@ type routeDeps struct {
 	devLinks   []devtools.Link
 }
 
-// mountRoutes registers every HTTP route. This is the single source of truth
-// for the app's route topology (Build and the route-sync test both use it).
 // devGate throttles the dev pages per IP before checking their Basic Auth, so
 // the password cannot be guessed at the general API rate.
 func devGate(l appmw.Allower, cfg *config.Config) func(http.Handler) http.Handler {
@@ -161,6 +164,8 @@ func devGate(l appmw.Allower, cfg *config.Config) func(http.Handler) http.Handle
 	return func(next http.Handler) http.Handler { return throttle(auth(next)) }
 }
 
+// mountRoutes registers every HTTP route. This is the single source of truth
+// for the app's route topology (Build and the route-sync test both use it).
 func mountRoutes(r chi.Router, d routeDeps) {
 	// Public REST endpoints (documented in openapi.yaml).
 	//

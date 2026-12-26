@@ -16,7 +16,13 @@ var ErrUnauthenticated = errors.New("unauthenticated")
 // ErrForbidden is returned when the user lacks a required role.
 var ErrForbidden = errors.New("forbidden")
 
+// ErrUnavailable is returned when the caller sent credentials that could not be
+// checked (OIDC provider or database down): retry, do not sign in again.
+var ErrUnavailable = errors.New("authentication temporarily unavailable")
+
 type ctxKey struct{}
+
+type uncheckedKey struct{}
 
 var userKey ctxKey //nolint:gochecknoglobals // unique context-key sentinel (idiomatic Go)
 
@@ -35,6 +41,9 @@ func UserFromContext(ctx context.Context) (*sqlc.Profile, bool) {
 func Require(ctx context.Context) (*sqlc.Profile, error) {
 	if p, ok := UserFromContext(ctx); ok {
 		return p, nil
+	}
+	if ctx.Value(uncheckedKey{}) != nil {
+		return nil, ErrUnavailable
 	}
 	return nil, ErrUnauthenticated
 }

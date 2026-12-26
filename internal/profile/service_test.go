@@ -111,6 +111,16 @@ func (c *fakeCache) SetString(_ context.Context, key, value string, _ time.Durat
 	return nil
 }
 
+func (c *fakeCache) AddString(ctx context.Context, key, value string, ttl time.Duration) error {
+	c.mu.Lock()
+	_, held := c.data[key]
+	c.mu.Unlock()
+	if held {
+		return nil
+	}
+	return c.SetString(ctx, key, value, ttl)
+}
+
 func (c *fakeCache) Delete(_ context.Context, keys ...string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -230,4 +240,39 @@ func TestCount(t *testing.T) {
 	n, err := svc.Count(ctx)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), n)
+}
+
+// racingQuerier runs hook between the database read and its return.
+type racingQuerier struct {
+	*fakeQuerier
+	hook func()
+}
+
+func (q *racingQuerier) GetProfileByOIDCSub(ctx context.Context, sub string) (sqlc.Profile, error) {
+	p, err := q.fakeQuerier.GetProfileByOIDCSub(ctx, sub)
+	if hook := q.hook; hook != nil {
+		q.hook = nil
+		hook()
+	}
+	return p, err
+}
+
+func TestFindOrCreateBySub_SlowReadDoesNotOverwriteAnUpdate(t *testing.T) {
+	t.Parallel()
+	q := &racingQuerier{fakeQuerier: newFakeQuerier()}
+	svc := New(q, newFakeCache())
+	created, err := q.CreateProfile(t.Context(), "u")
+	require.NoError(t, err)
+	name := "new"
+	q.hook = func() {
+		_, err := svc.Update(t.Context(), created.ID, "u", UpdateParams{DisplayName: &name})
+		require.NoError(t, err)
+	}
+
+	_, err = svc.FindOrCreateBySub(t.Context(), "u")
+	require.NoError(t, err)
+	got, err := svc.FindOrCreateBySub(t.Context(), "u")
+	require.NoError(t, err)
+
+	require.Equal(t, &name, got.DisplayName)
 }

@@ -47,9 +47,16 @@ The authenticated user lives in `context.Context` (`auth.WithUser` /
   `wrapcheck` requires wrapping third-party errors.
 - Use sentinel errors for expected outcomes (`profile.ErrProfileNotFound`,
   `upload.ErrDisallowedMime`) instead of returning `nil, nil`.
+- A resolver turns an expected domain error into a client error itself:
+  `errors.Is(err, note.ErrNotFound)` → `ClientError("note not found", "NOT_FOUND", 404)`.
+  Anything that reaches the presenter without a code is logged as our fault and
+  answered as a 500.
 - GraphQL errors are shaped by `internal/graph/errors.go` (adds `code`,
   `statusCode`, `requestId`). REST errors go through `internal/httperr` — that is
-  the single envelope, don't hand-roll `http.Error`.
+  the single envelope (`statusCode`, `message`, `requestId`), don't hand-roll
+  `http.Error`.
+- An outage is not a refusal: `auth.ErrUnavailable` (identity server or database down)
+  reaches the client as 503 / `SERVICE_UNAVAILABLE`, never as "not signed in".
 
 ## Logging
 
@@ -85,16 +92,23 @@ promise the event arrives.
   is the same state the missed event announced. Design the client so a refetch
   is always enough — never accumulate UI state from a stream of events.
 - **An event that must not be lost is not a subscription's job.** Put it on the
-  Asynq task queue (`internal/queue`), which persists in Redis, retries, and
+  Asynq task queue (`internal/queue`), which keeps it in Redis, retries, and
   survives a restart of the process that was supposed to handle it. Sending an
   email, charging a card, syncing an external system: queue, not subscription.
+  Two limits remain. A crash of **Redis** can lose the last second of jobs even with
+  the settings `docs/DEPLOY.md` (meta-repo) asks for, so write what matters to
+  Postgres first and enqueue from there. And a job may run **twice**, so its handler
+  must tolerate a repeat.
 - **An event goes to the channel of the one who should hear it.** Profile events
   are published to `profile:updated:<profile id>`, and a subscription listens to
   its owner's channel only. One shared channel means Redis delivers every event
   to every subscriber and the application decodes each just to drop it — name the
-  channel after the recipient instead of filtering after delivery. Each
-  subscription still holds its own Redis connection; that cost is per subscriber
-  and this does not change it.
+  channel after the recipient instead of filtering after delivery. Each process
+  holds **one** Redis subscription (`PSUBSCRIBE profile:updated:*`) and fans events
+  out to its own sockets; never open one per subscriber
+  ([ADR-0004](../docs/adr/0004-websocket-is-budgeted-like-http.md)).
+- **The per-socket cap needs nothing from a new subscription**: `limitSubscriptions`
+  in `internal/graph/handler.go` counts every subscription operation.
 
 ## How to add things
 
@@ -110,7 +124,9 @@ promise the event arrives.
   entries. The `cursor` (and `endCursor`) is the last row's sort key — for the
   `SERIAL` ids here, the `id` itself, opaque-encoded — and the client passes it back as
   `after`. On the DB side that means keyset, not `OFFSET`:
-  `WHERE id > $after ORDER BY id LIMIT $first`.
+  `WHERE id > $after ORDER BY id LIMIT $first`. `first` defaults to 20, and more than
+  100 (or less than 1) is refused with `BAD_USER_INPUT`: the complexity limit counts
+  fields, not rows, so nothing else stops `first: 1000000`.
 
   ```graphql
   type ThingConnection { edges: [ThingEdge!]!, pageInfo: PageInfo! }
@@ -124,8 +140,23 @@ promise the event arrives.
   `task gen` → use `database.Queries.<Name>`.
 - **A new enum/array column** → add a migration; if it's an enum, register its type
   in `internal/db/enums.go` so pgx can decode arrays.
-- **A background job** → define a task type + handler in `internal/queue`, register
-  it in the worker mux. Handlers must respect `ctx` (no uncancellable sleeps).
+- **A background job** → define a task type + handler in `internal/queue`, register it
+  in `Worker.Start`. Handlers respect `ctx` (no uncancellable sleeps). It ends on the
+  job's deadline or a cancel, **not on shutdown**: asynq waits 8 s, then re-queues the job
+  and leaves the handler to be killed with the process. The payload
+  carries `request_id`, or the job's log lines cannot be joined to the request.
+  - When the handler needs a domain package that also enqueues, avoid the import cycle
+    the usual way: the domain package declares the narrow interface it needs
+    (`type Enqueuer interface { … }`), `queue` implements it and imports the domain,
+    and `internal/app` wires the two.
+  - A **scheduled** job: every copy of the app would run its own scheduler, so each
+    task it enqueues needs a fixed `asynq.TaskID` per run (or `asynq.Unique`), or it
+    runs once per copy.
+- **An env variable** → `internal/config/config.go` → `.env.example` → `environment:` of
+  **both** compose files (`TestEnvIsWiredEverywhere` fails otherwise). A required one gets
+  `:?` in the prod compose and a dummy in `task compose:check`. If the frontend or the
+  deployment must agree on it, also the meta-repo's `docs/ENV-CONTRACT.md`,
+  `docs/DEPLOY.md` and `scripts/doctor.sh`.
 - **A REST route** → add it in `mountRoutes` (`internal/app/app.go`) **and** document
   it in `internal/devtools/openapi.yaml`. `TestOpenAPISpecMatchesRoutes` fails if the
   route and the spec drift apart (or methods mismatch); a non-REST/dev route goes in
@@ -135,3 +166,8 @@ promise the event arrives.
 - **A migration** → `task migration:create name=…` (goose format under
   `db/migrations/`). Forward-only and embedded: they run programmatically at
   startup, so don't rely on a goose CLI in production.
+  **The previous release must work on the new schema**: old copies still serve while
+  the first new one migrates, and rolling the image back does not roll the schema
+  back. So add first (nullable or with a default), and rename or drop only in the
+  next release, once nothing running reads the old column. `/readyz` does not see
+  such a break: it only pings.

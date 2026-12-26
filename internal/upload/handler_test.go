@@ -5,18 +5,22 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/stretchr/testify/require"
 
 	"github.com/uxname/liteend-go/internal/auth"
+	"github.com/uxname/liteend-go/internal/config"
 	"github.com/uxname/liteend-go/internal/db/sqlc"
 	"github.com/uxname/liteend-go/internal/logger"
 	appmw "github.com/uxname/liteend-go/internal/middleware"
@@ -189,4 +193,122 @@ func TestC8_UploaderIPComesFromTheTrustedSourceNotTheHeader(t *testing.T) {
 			require.NotEqual(t, forged, writer.ip, "a client-supplied address must never reach the database")
 		})
 	}
+}
+
+func signedIn(h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h(w, r.WithContext(auth.WithUser(r.Context(), &sqlc.Profile{ID: testOwnerID})))
+	})
+}
+
+// A photo on a slow connection outlives the server-wide timeouts; the middleware
+// around the handler must let it extend both deadlines.
+func TestUpload_SlowBodyOutlivesTheServerTimeouts(t *testing.T) {
+	t.Parallel()
+	svc, _ := newSvc(t)
+	h := appmw.RequestLogger(slog.New(slog.DiscardHandler))(chimw.Compress(5)(signedIn(NewHandler(svc, nil).upload)))
+	srv := httptest.NewUnstartedServer(h)
+	srv.Config.ReadTimeout, srv.Config.WriteTimeout = 200*time.Millisecond, 200*time.Millisecond
+	srv.Start()
+	t.Cleanup(srv.Close)
+	body, contentType := pngUpload(t)
+	slow := io.MultiReader(io.LimitReader(body, 20), readerFunc(func([]byte) (int, error) {
+		time.Sleep(500 * time.Millisecond)
+		return 0, io.EOF
+	}), body)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, slow)
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", contentType)
+	resp, err := srv.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+
+	require.Equal(t, http.StatusCreated, resp.StatusCode)
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func postPNG(t *testing.T, h http.HandlerFunc) int {
+	t.Helper()
+	body, contentType := pngUpload(t)
+	req := httptest.NewRequest(http.MethodPost, "/upload", body)
+	req.Header.Set("Content-Type", contentType)
+	rec := httptest.NewRecorder()
+	signedIn(h).ServeHTTP(rec, req)
+	return rec.Code
+}
+
+func TestUpload_BusyReplicaAnswers503(t *testing.T) {
+	t.Parallel()
+	svc, _ := newSvc(t)
+	h := NewHandler(svc, nil)
+	for i := range config.UploadMaxConcurrent {
+		require.Zero(t, h.acquire(testOwnerID+1+int32(i)))
+	}
+	require.Equal(t, http.StatusServiceUnavailable, postPNG(t, h.upload))
+	h.release(testOwnerID + 1)
+	require.Equal(t, http.StatusCreated, postPNG(t, h.upload))
+}
+
+// Slots are held while a body arrives and cost no quota, so one account sending
+// headers only must not be able to take them all.
+func TestUpload_OneUserCannotTakeEverySlot(t *testing.T) {
+	t.Parallel()
+	svc, _ := newSvc(t)
+	h := NewHandler(svc, nil)
+	const hog = testOwnerID + 1
+	held := 0
+	for range config.UploadMaxConcurrent {
+		if h.acquire(hog) == 0 {
+			held++
+		}
+	}
+	require.Equal(t, config.UploadMaxConcurrentPerUser, held)
+	require.Equal(t, http.StatusTooManyRequests, h.acquire(hog))
+	require.Equal(t, http.StatusCreated, postPNG(t, h.upload), "everybody else still uploads")
+}
+
+func TestUpload_FinishedUploadsGiveTheirSlotBack(t *testing.T) {
+	t.Parallel()
+	svc, _ := newSvc(t)
+	h := NewHandler(svc, nil)
+	for range config.UploadMaxConcurrent + 1 {
+		require.Equal(t, http.StatusCreated, postPNG(t, h.upload))
+	}
+	require.Empty(t, h.active)
+}
+
+// A malformed part header is the client's text: 3 MB of it used to be logged.
+func TestUpload_MalformedPartHeaderIsNotLoggedWhole(t *testing.T) {
+	t.Parallel()
+	svc, _ := newSvc(t)
+	var logs bytes.Buffer
+	req := httptest.NewRequest(http.MethodPost, "/upload",
+		strings.NewReader("--x\r\n"+strings.Repeat("a", 1<<20)+"\r\n\r\n--x--\r\n"))
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	req = req.WithContext(logger.Into(req.Context(), logger.NewTo(&logs, slog.LevelInfo)))
+	rec := httptest.NewRecorder()
+
+	signedIn(NewHandler(svc, nil).upload).ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, logs.String(), "upload_error")
+	require.Less(t, logs.Len(), 10<<10)
+}
+
+func TestUpload_StorageDownIsAServerError(t *testing.T) {
+	t.Parallel()
+	svc, _ := newSvc(t)
+	svc.signer = &fakeSigner{err: errors.New("storage down")}
+	body, contentType := pngUpload(t)
+	req := httptest.NewRequest(http.MethodPost, "/upload", body)
+	req.Header.Set("Content-Type", contentType)
+	rec := httptest.NewRecorder()
+
+	signedIn(NewHandler(svc, nil).upload).ServeHTTP(rec, req)
+
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
 }

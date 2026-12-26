@@ -276,7 +276,6 @@ type SavedFile struct {
 	Key      string `json:"key"`
 	Path     string `json:"path"`
 	// internal metadata (not serialised in the public response)
-	key              string
 	data             []byte
 	originalFilename string
 	extension        string
@@ -290,20 +289,14 @@ func AllowedMime(mimetype string) bool {
 	return ok
 }
 
-// ProcessFile validates a single uploaded file and returns its metadata,
-// including the key and the download link it will get. The bytes are held until
-// SaveMetadata stores them, so a request rejected while its parts are still
-// being read leaves nothing in the bucket. It returns ErrDisallowedMime if the
-// content-type is not allowed, and ErrFileTooLarge if the body exceeds
-// UploadMaxFileSize.
+// ProcessFile validates a single uploaded file and returns its metadata with the
+// key it will get. The bytes are held until SaveMetadata stores them and fills in
+// the download link, so a request rejected while its parts are still being read
+// leaves nothing in the bucket. It returns ErrDisallowedMime if the content-type
+// is not allowed, and ErrFileTooLarge if the body exceeds UploadMaxFileSize.
 //
-// Storing the bytes happens in SaveMetadata; the only call out of here is the
-// region lookup a signed link needs (see linkSignerFor) — made once per process
-// on the success path, and retried by each caller while the storage is refusing
-// it, so an unreachable storage fails an upload here before any bytes move.
-func (s *Service) ProcessFile(
-	ctx context.Context, originalFilename, mimetype string, body io.Reader,
-) (*SavedFile, error) {
+// It calls nothing outside the process, so every other error is the client's.
+func (*Service) ProcessFile(originalFilename, mimetype string, body io.Reader) (*SavedFile, error) {
 	// Cheap early reject on the client-declared content-type before reading on.
 	if !AllowedMime(mimetype) {
 		return nil, ErrDisallowedMime
@@ -335,15 +328,9 @@ func (s *Service) ProcessFile(
 	}
 
 	key := objectKey(time.Now().UTC(), detected)
-	link, err := s.LinkFor(ctx, key)
-	if err != nil {
-		return nil, err
-	}
 	return &SavedFile{
 		Filename:         path.Base(key),
 		Key:              key,
-		Path:             link,
-		key:              key,
 		data:             data,
 		originalFilename: boundedFilename(originalFilename),
 		extension:        path.Ext(key),
@@ -365,6 +352,8 @@ func objectKey(t time.Time, mimetype string) string {
 // the key — to config.UploadMaxFilenameBytes at a character boundary. Stored
 // whole, a multi-MiB name was read back on every ownership check.
 func boundedFilename(name string) string {
+	// Postgres TEXT holds neither invalid UTF-8 nor a null character.
+	name = strings.ReplaceAll(strings.ToValidUTF8(name, "\uFFFD"), "\x00", "")
 	if len(name) <= config.UploadMaxFilenameBytes {
 		return name
 	}
@@ -395,10 +384,10 @@ func (s *Service) removeObject(ctx context.Context, f *SavedFile) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.FileUploadTimeout)
 	defer cancel()
 
-	if err := s.store.RemoveObject(ctx, s.bucket, f.key, minio.RemoveObjectOptions{}); err != nil {
+	if err := s.store.RemoveObject(ctx, s.bucket, f.Key, minio.RemoveObjectOptions{}); err != nil {
 		// Left behind, the object is unreferenced but still stored, so its key
 		// has to reach the log — this line is the only trace of it.
-		logger.From(ctx).Warn("upload rollback failed", "key", f.key, "error", err.Error())
+		logger.From(ctx).Warn("upload rollback failed", "key", f.Key, "error", err.Error())
 	}
 }
 
@@ -428,11 +417,17 @@ func (s *Service) SaveMetadata(ctx context.Context, files []*SavedFile, ip strin
 	}
 
 	for i, f := range files {
+		// Before the object: a storage that cannot sign must not be written to.
+		link, err := s.LinkFor(ctx, f.Key)
+		if err != nil {
+			return fmt.Errorf("%w (%d of %d files committed)", err, i, len(files))
+		}
+		f.Path = link
 		if err := s.putObject(ctx, f); err != nil {
 			return fmt.Errorf("%w (%d of %d files committed)", err, i, len(files))
 		}
 		if _, err := s.q.CreateUpload(ctx, sqlc.CreateUploadParams{
-			Filepath:         f.key,
+			Filepath:         f.Key,
 			OriginalFilename: f.originalFilename,
 			Extension:        f.extension,
 			Size:             int32(f.size), //nolint:gosec // size is capped at UploadMaxFileSize (5 MiB)
@@ -463,13 +458,13 @@ func (s *Service) putObject(ctx context.Context, f *SavedFile) error {
 	}
 	opts := minio.PutObjectOptions{
 		ContentType:        f.mimetype,
-		ContentDisposition: `inline; filename="` + path.Base(f.key) + `"`,
+		ContentDisposition: `inline; filename="` + path.Base(f.Key) + `"`,
 		CacheControl:       cache,
 	}
 	if _, err := s.store.PutObject(
-		putCtx, s.bucket, f.key, bytes.NewReader(f.data), int64(len(f.data)), opts,
+		putCtx, s.bucket, f.Key, bytes.NewReader(f.data), int64(len(f.data)), opts,
 	); err != nil {
-		return fmt.Errorf("put object %q: %w", f.key, err)
+		return fmt.Errorf("put object %q: %w", f.Key, err)
 	}
 	return nil
 }

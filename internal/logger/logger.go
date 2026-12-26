@@ -2,6 +2,8 @@
 package logger
 
 import (
+	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -20,6 +22,25 @@ var sensitiveKeys = map[string]struct{}{ //nolint:gochecknoglobals // static red
 
 // Redacted is the placeholder substituted for sensitive values in logs.
 const Redacted = "[REDACTED]"
+
+// maxClientText is Clip's length, for a string known to be the client's.
+const maxClientText = 512
+
+// maxText bounds the message and every attribute that is a string or an error: an
+// error often quotes the client's input (a multipart header, a bad value), and the
+// place that logs it cannot know. Text inside a map, slice or struct is not
+// bounded: whoever logs one of those bounds it (see graph's loggableVariables).
+const maxText = 4 << 10
+
+// Clip cuts a string the client chose (a path, an operation name) to a length
+// fit for a log line: written whole, a few large requests push the kept log
+// history out.
+func Clip(s string) string {
+	if len(s) > maxClientText {
+		return s[:maxClientText]
+	}
+	return s
+}
 
 // SensitiveKey reports whether a key should have its value redacted (case-insensitive).
 func SensitiveKey(key string) bool {
@@ -58,24 +79,41 @@ func RedactValue(v any) any {
 // sensitiveKeys are redacted. The level arrives already parsed: config reads
 // LOG_LEVEL straight into a slog.Level, so there is no second parser to keep in
 // step with slog's own.
-func New(level slog.Level) *slog.Logger {
-	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level:       level,
-		ReplaceAttr: redactSensitive,
-	})
-	return slog.New(handler)
+func New(level slog.Level) *slog.Logger { return NewTo(os.Stdout, level) }
+
+// NewTo is New with another destination.
+func NewTo(w io.Writer, level slog.Level) *slog.Logger {
+	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level, ReplaceAttr: sanitize}))
 }
 
-func redactSensitive(_ []string, a slog.Attr) slog.Attr {
+// sanitize is the last word on every attribute: secrets are redacted and long
+// text is cut.
+func sanitize(_ []string, a slog.Attr) slog.Attr {
 	if SensitiveKey(a.Key) {
 		return slog.String(a.Key, Redacted)
+	}
+	if a.Key == "stack" { // our own text, useless when cut
+		return a
+	}
+	if a.Value.Kind() == slog.KindString {
+		return slog.String(a.Key, bound(a.Value.String()))
 	}
 	// Descend into structured values (e.g. slog.Any of a map) so a secret nested
 	// under {input:{token:...}} is redacted, not just top-level attribute keys.
 	if a.Value.Kind() == slog.KindAny {
+		if err, ok := a.Value.Any().(error); ok {
+			return slog.String(a.Key, bound(fmt.Sprint(err))) // Sprint survives a typed nil
+		}
 		if red := RedactValue(a.Value.Any()); red != nil {
 			return slog.Any(a.Key, red)
 		}
 	}
 	return a
+}
+
+func bound(s string) string {
+	if len(s) > maxText {
+		return fmt.Sprintf("%s… [%d bytes]", s[:maxText], len(s))
+	}
+	return s
 }

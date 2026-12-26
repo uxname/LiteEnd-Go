@@ -14,6 +14,7 @@ func TestC3_HttperrWrite(t *testing.T) {
 	t.Parallel()
 
 	rec := httptest.NewRecorder()
+	rec.Header().Set("X-Request-Id", "req-1")
 	Write(rec, http.StatusBadRequest, "invalid parameter")
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -24,4 +25,5 @@ func TestC3_HttperrWrite(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, http.StatusBadRequest, payload.StatusCode)
 	require.Equal(t, "invalid parameter", payload.Message)
+	require.Equal(t, "req-1", payload.RequestID)
 }

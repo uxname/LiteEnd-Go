@@ -8,6 +8,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/uxname/liteend-go/internal/httperr"
+	"github.com/uxname/liteend-go/internal/logger"
 )
 
 // Recoverer catches panics, logs them with the request id and stack, and
@@ -27,8 +28,8 @@ func Recoverer(log *slog.Logger) func(http.Handler) http.Handler {
 					log.LogAttrs(
 						ctx, slog.LevelError, "panic_recovered",
 						slog.Any("panic", rec),
-						slog.String("method", r.Method),
-						slog.String("path", r.URL.Path),
+						slog.String("method", logger.Clip(r.Method)),
+						slog.String("path", logger.Clip(r.URL.Path)),
 						slog.String("request_id", middleware.GetReqID(ctx)),
 						slog.String("stack", string(debug.Stack())),
 					)

@@ -62,7 +62,8 @@ the Garage image (`type: image`), the only way to run a CLI from an image built
 
 Two endpoints, not interchangeable:
 
-- **`/livez`** — "is this process alive?", touches nothing external. The image's
+- **`/livez`** — "is this process alive?", touches nothing external (both probes skip
+  the rate limiter, which needs Redis). The image's
   `HEALTHCHECK` (`server -healthcheck`) probes this, because an orchestrator
   *restarts* whatever fails liveness: if it pinged the database, one database blip
   would restart every copy at once.
@@ -85,7 +86,11 @@ Two endpoints, not interchangeable:
   copies run side by side: `docker compose -f docker-compose.prod.yml up -d
   --scale app=N`.
 - Migrations run on startup under a Postgres advisory lock, so copies starting at
-  the same moment against an empty database queue up instead of racing.
+  the same moment against an empty database queue up instead of racing. The port opens
+  only after them, so the image's `HEALTHCHECK` allows ten minutes; run a longer
+  migration by hand first (`task db:migrate`).
+- On `SIGTERM` the app drains requests for up to 15 s, then jobs for up to 8 s; the prod
+  compose gives it 30 s before the kill (`stop_grace_period`).
 - Before raising N, size two variables: `DB_POOL_MAX` and `TRUSTED_PROXY_HOPS`
   (below).
 - Images are named `liteend`, prefixed/tagged via `IMAGE_REGISTRY` / `IMAGE_TAG`;
@@ -139,7 +144,7 @@ Four variables deserve special care:
   **That is a requirement on your proxy, not a property of the header**: a proxy
   configured to forward the request untouched appends nothing, and then the
   rightmost entry is the caller's own. Per-proxy settings and a one-request check:
-  [The proxy in front of the app](#the-proxy-in-front-of-the-app).
+  [PROXY.md](./PROXY.md).
   `0` means no proxy, and then `X-Forwarded-For` and `X-Real-IP` are ignored
   entirely. Two is a perfectly normal value (a CDN or cloud load balancer in front
   of your own proxy). Both mistakes are silent: too **high** and the caller pads the
@@ -151,7 +156,8 @@ Four variables deserve special care:
 Storage (`S3_*`) has one trap worth stating: **`S3_ENDPOINT` and
 `S3_PUBLIC_BASE_URL` are two different addresses of the same bucket** — the first
 as the app reaches it from inside the network, the second as the browser resolves
-it from outside, bucket name included. A file's permanent address is the second
+it from outside. In `private` mode it ends in the bucket name; in `public` mode it is
+whatever address serves the bucket (the dev Garage: path-less). A file's permanent address is the second
 value plus `/` plus the object key, and that string is what lands in the database.
 
 Two more (`FILE_*`), and they are a security setting, not a tuning knob:
@@ -172,21 +178,23 @@ are private at all: [ADR-0003](../docs/adr/0003-files-are-private-and-served-thr
 
 The table names each limit by its constant in `internal/config/constants.go`; read
 the value there. Every rate budget is a Redis GCRA limiter (`redis.Limiter`) and
-fails open if Redis does — noisily, one `rate limiter unavailable` Warn per event. Client addresses
+fails open if Redis does not answer within `RedisRequestTimeout` — noisily, one
+`rate limiter unavailable` Warn per event. Client addresses
 are the one `TRUSTED_PROXY_HOPS` resolves; IPv6 ones are bucketed by /64.
 
 | What | Budget | Where |
 |---|---|---|
-| HTTP requests, and every GraphQL operation sent over a WebSocket | `RateLimitMax` per `RateLimitWindow` per address (`rl:auth:<ip>` for /graphql and /upload) | `middleware.RateLimit`, `graph` `AroundOperations` |
-| GraphQL query | `GraphQLMaxQueryBytes`, `GraphQLMaxFields`, `GraphQLParserTokenLimit`, `GraphQLComplexityLimit` — all but the last refused before validation or cache | `graph.NewHandler` |
+| HTTP requests except the two probes, and every GraphQL operation sent over a WebSocket | `RateLimitMax` per `RateLimitWindow` per address (`rl:auth:<ip>` for /graphql and /upload) | `middleware.RateLimit`, `graph` `wsOperationCharge` |
+| GraphQL query | `GraphQLMaxQueryBytes`, `GraphQLMaxFields` (a fragment counts at every spread), `GraphQLParserTokenLimit`, `GraphQLComplexityLimit` — all but the last refused before validation or cache | `graph.NewHandler` |
 | WebSocket | authenticated `connection_init` within `WSInitTimeout`; ping every `WSPingPongInterval`; frames up to `WSPayloadReadLimit`; `WSMaxSubscriptionsPerConn` live subscriptions; closes when its bearer token expires | `graph.NewHandler` |
 | `addTestJob` | `TestJobMessageMaxLen` characters; `TestJobsPerMinute` per user | resolver |
-| Uploads | `UploadFilesPerHour` per user | `upload.Handler` |
+| Uploads | `UploadFilesPerHour` per user; `UploadMaxConcurrent` at once per copy (503 beyond) and `UploadMaxConcurrentPerUser` of them per user (429), because a file is held in memory until it is stored | `upload.Handler` |
 | Dev pages | `DevPagesRateLimit` per minute per address | `app.devGate` |
 
 Profile events use **one** Redis subscription per process (`PSUBSCRIBE
 profile:updated:*`), fanned out in-process — a client cannot open Redis
-connections by subscribing. The decision record is [ADR-0004](../docs/adr/0004-websocket-is-budgeted-like-http.md).
+connections by subscribing. An event a slow subscriber has not read yet is replaced by
+the newer one, so it always ends on the latest state. The decision record is [ADR-0004](../docs/adr/0004-websocket-is-budgeted-like-http.md).
 
 ## Changing a role
 
@@ -197,99 +205,66 @@ role keeps working until that copy expires. To make a change take effect at once
 drop the copy in the same breath:
 
 ```bash
-psql "$DATABASE_URL" -c "UPDATE profiles SET roles = '{USER}' WHERE oidc_sub = '<sub>';"
-redis-cli DEL 'profile:sub:<sub>'
+# With the backend's DATABASE_* and REDIS_* exported. REDISCLI_AUTH, not -a: an
+# argument shows the password in the process list.
+PGPASSWORD="$DATABASE_PASSWORD" psql -h "$DATABASE_HOST" -p "$DATABASE_PORT" \
+  -U "$DATABASE_USER" -d "$DATABASE_NAME" \
+  -c "UPDATE profiles SET roles = '{USER}' WHERE oidc_sub = '<sub>';"
+REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" DEL 'profile:sub:<sub>'
 ```
+
+Repeat the `DEL` after a second: a request that read the old row just before the
+`UPDATE` may have cached it again.
 
 A derived product that adds a role-management API must invalidate that key on
 every role write, as `profile.Service.Update` already does for profile edits.
 
-## The proxy in front of the app
+## Blocking a user
 
-Everything below follows from one fact: `X-Forwarded-For` is an ordinary header the
-caller writes freely, and the rightmost entries are trustworthy **only because a proxy
-put them there**. The app cannot check that — a hop count sees addresses, never who
-wrote which — so the requirement is on the proxy and it is not optional.
+The app has no block of its own: it accepts every valid token until it expires.
 
-### nginx appends nothing unless you tell it to
+1. Suspend the account at the identity server, so no new token is issued.
+2. A token already issued keeps working until it expires. Look up the access-token
+   lifetime there and keep it short (an hour or less); an open WebSocket ends with its
+   token.
+3. Taking roles away ([above](#changing-a-role)) stops admin operations at once, but not
+   what every signed-in user may do. Deleting the profile row does not help: the next
+   request creates it again.
+4. If waiting is not acceptable, refuse the caller's address at the reverse proxy. To
+   find it: take the `request_id` of a line with their `user_id`; the `http_request` line
+   with the same id has the address in `remote`.
 
-A bare `proxy_pass` forwards the caller's `X-Forwarded-For` and `X-Real-IP` untouched,
-which is the silent hole above. Two lines close it:
+## Personal data, and deleting a person
 
-```nginx
-location / {
-    proxy_pass http://backend:4000;
+| Where | What | Kept |
+|---|---|---|
+| Postgres `profiles` | `oidc_sub`, display name, bio, avatar link | until deleted |
+| Postgres `uploads` | original filename, uploader's IP, owner | until deleted |
+| Object storage | the files, replaced avatars included | until deleted |
+| Redis `profile:sub:<sub>` | a copy of the profile | 5 minutes |
+| Logs | IP addresses, `user_id` | as long as your log storage keeps them |
+| Identity server | email, name, credentials | see its own documentation |
+| Backups | all of the above | until they rotate out |
 
-    # $proxy_add_x_forwarded_for = what the caller sent, plus the address the
-    # connection actually came from. That appended entry is the one the app counts
-    # to, so "X-Forwarded-For: 9.9.9.9" arrives as "9.9.9.9, <real address>" and
-    # TRUSTED_PROXY_HOPS=1 reads the real one.
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    # $remote_addr OVERWRITES X-Real-IP, so a forged one cannot survive the hop.
-    proxy_set_header X-Real-IP       $remote_addr;
+There is no delete operation, and **the order matters**: `uploads.uploader_profile_id`
+becomes `NULL` when the profile goes, and with it the only link from the person to
+their files.
 
-    proxy_set_header Host $host;
-}
-```
+1. Suspend the account at the identity server and wait until its tokens have expired;
+   otherwise the next request creates the profile again.
+2. List the files and delete them from the bucket with your storage's own tool:
+   `SELECT filepath FROM uploads WHERE uploader_profile_id = <id>;`
+3. `DELETE FROM uploads WHERE uploader_profile_id = <id>;`
+4. `DELETE FROM profiles WHERE id = <id>;`
+5. `DEL 'profile:sub:<sub>'` in Redis.
+6. Delete the account at the identity server.
 
-### Caddy replaces instead of appending
+A copy survives in logs and backups until they rotate out: say so in the answer to the
+person, and repeat steps 2-5 if you ever restore an older backup.
 
-Out of the box Caddy **discards** a client-sent `X-Forwarded-For` and writes the peer
-address: one entry, nothing forged, `TRUSTED_PROXY_HOPS=1` correct. Adding
-`trusted_proxies` changes that — for requests from a listed range Caddy keeps what
-arrived and appends, so every trusted hop is one more entry to count. `scale/Caddyfile`
-in the meta-repo sets `trusted_proxies static private_ranges` deliberately, because the
-stand has to push a forged header *through* the proxy to test the counting. That line
-belongs to a loopback stand and nowhere else.
+## A stored avatar is checked again on every read
 
-HAProxy writes no `X-Forwarded-For` at all until `option forwardfor` is set. Whatever
-sits in front, check it rather than trust a paragraph.
-
-### Check a live deployment in one request
-
-`LOG_LEVEL=info` (the default) writes an `http_request` line per request, and its
-`remote` field is the address the app settled on:
-
-```bash
-# Through your public entry point. 9.9.9.9 stands in for any address you do not own.
-curl -s -o /dev/null -H 'X-Forwarded-For: 9.9.9.9' https://api.example.com/livez
-docker compose -f docker-compose.prod.yml logs --tail=5 app | grep http_request
-```
-
-| `remote` in that line | Verdict |
-|---|---|
-| your own public address | Correct: the proxy appended and the hop count matches. |
-| `9.9.9.9` | **Broken and exploitable.** The proxy is not appending. Fix the proxy — no hop count repairs this. |
-| the proxy's own address | `TRUSTED_PROXY_HOPS` is too low, so every client shares one bucket. |
-
-The limiter answers from the other end too — its Redis key *is* the address it counted:
-
-```bash
-# rate:rl:<ip>, or rate:rl:auth:<ip> for /graphql and /upload (IPv6: rate:rl:<prefix>/64)
-redis-cli --scan --pattern 'rate:rl:*'
-```
-
-A `rate:rl:9.9.9.9` key means the forged value bought its own bucket.
-
-### Give the readiness probe more than 5 seconds
-
-`/readyz` pings Postgres and Redis under a budget of its own
-(`config.HealthCheckTimeout`). A proxy whose probe timeout is shorter cuts the answer
-off mid-flight, so live dependencies are reported unavailable: the copy leaves rotation
-and the log gets a warning per dependency that never failed. Set the proxy's health
-timeout above it — the LiteStack meta-repo's `scale/Caddyfile` uses 6s for exactly this
-reason.
-
-### Known limit: `X-Real-IP` is believed without counting
-
-With **no** `X-Forwarded-For` at all, the app falls back to `X-Real-IP` as long as
-`TRUSTED_PROXY_HOPS >= 1`. That header carries no chain, so there is nothing to count
-and nothing to verify: it is believed on the proxy's word alone. No proxy strips it for
-you — Caddy passes a client-sent `X-Real-IP` through unchanged, and so does nginx with
-a bare `proxy_pass`. On a deployment whose proxy sets neither header, one `X-Real-IP`
-lets a caller pick its own rate-limit key.
-
-The support is deliberate: nginx setups overwhelmingly send exactly this header, and
-refusing it would break the most common deployment there is. Two ways to close it — the
-`proxy_set_header X-Real-IP $remote_addr;` line above, or `TRUSTED_PROXY_HOPS=0`, which
-ignores both headers at the cost of having no proxy in front of the app.
+`avatarLink` signs a stored avatar only if `uploads` names this profile as its owner, so
+an avatar uploaded before migration `00002` (which added the owner) shows as empty until
+it is uploaded again. ADR-0003 says a read does not re-check; the code is the
+stricter of the two, on purpose.

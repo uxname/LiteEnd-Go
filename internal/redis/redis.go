@@ -28,6 +28,8 @@ func New(ctx context.Context, cfg *config.Config) (*Client, error) {
 		DialTimeout:     config.RedisConnectTimeout,
 		MaxRetryBackoff: config.RedisRetryMaxDelay,
 		MinRetryBackoff: config.RedisRetryBaseDelay,
+		// Off by default, and then a context deadline does not interrupt a read.
+		ContextTimeoutEnabled: true,
 	})
 
 	pingCtx, cancel := context.WithTimeout(ctx, config.RedisConnectTimeout)
@@ -60,6 +62,8 @@ func (c *Client) Ping(ctx context.Context) error {
 
 // GetString returns the cached string for key, or ErrCacheMiss if absent.
 func (c *Client) GetString(ctx context.Context, key string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, config.RedisRequestTimeout)
+	defer cancel()
 	v, err := c.rdb.Get(ctx, key).Result()
 	if errors.Is(err, redis.Nil) {
 		return "", ErrCacheMiss
@@ -72,8 +76,20 @@ func (c *Client) GetString(ctx context.Context, key string) (string, error) {
 
 // SetString stores a string with a TTL.
 func (c *Client) SetString(ctx context.Context, key, value string, ttl time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, config.RedisRequestTimeout)
+	defer cancel()
 	if err := c.rdb.Set(ctx, key, value, ttl).Err(); err != nil {
 		return fmt.Errorf("redis set %q: %w", key, err)
+	}
+	return nil
+}
+
+// AddString stores a string with a TTL unless the key already holds one.
+func (c *Client) AddString(ctx context.Context, key, value string, ttl time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, config.RedisRequestTimeout)
+	defer cancel()
+	if err := c.rdb.SetNX(ctx, key, value, ttl).Err(); err != nil {
+		return fmt.Errorf("redis setnx %q: %w", key, err)
 	}
 	return nil
 }
@@ -83,6 +99,8 @@ func (c *Client) Delete(ctx context.Context, keys ...string) error {
 	if len(keys) == 0 {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(ctx, config.RedisRequestTimeout)
+	defer cancel()
 	if err := c.rdb.Del(ctx, keys...).Err(); err != nil {
 		return fmt.Errorf("redis del: %w", err)
 	}
@@ -91,6 +109,8 @@ func (c *Client) Delete(ctx context.Context, keys ...string) error {
 
 // Publish sends a message to a pub/sub channel.
 func (c *Client) Publish(ctx context.Context, channel, payload string) error {
+	ctx, cancel := context.WithTimeout(ctx, config.RedisRequestTimeout)
+	defer cancel()
 	if err := c.rdb.Publish(ctx, channel, payload).Err(); err != nil {
 		return fmt.Errorf("redis publish %q: %w", channel, err)
 	}

@@ -67,7 +67,7 @@ func (r *mutationResolver) AddTestJob(ctx context.Context, message string) (bool
 	// Charged here, not in HTTP middleware, so operations over a WebSocket count.
 	if r.JobQuota != nil {
 		if allowed, _ := r.JobQuota.Allow(ctx, "rl:job:"+strconv.Itoa(int(user.ID))); !allowed {
-			return false, tooManyRequests()
+			return false, TooManyRequests()
 		}
 	}
 	if err := r.Queue.AddTestJob(ctx, user.ID, message); err != nil {
@@ -156,15 +156,9 @@ func (r *subscriptionResolver) ProfileUpdated(ctx context.Context) (<-chan *mode
 		return nil, errors.New("service unavailable")
 	}
 
-	release, err := acquireSubscription(ctx)
-	if err != nil {
-		return nil, err
-	}
-
 	src := r.PubSub.SubscribeForUser(ctx, user.ID)
 	out := make(chan *model.Profile, 1)
 	go func() {
-		defer release()
 		defer close(out)
 		defer func() {
 			if rec := recover(); rec != nil {

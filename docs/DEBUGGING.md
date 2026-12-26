@@ -40,7 +40,14 @@ else. What each level means:
 background jobs, whose `request_id` travels in the task payload and is put back
 on the log by `queue.Worker.jobLogger`.
 
-Two lines are deliberately **not** logged: query arguments (pgx hands them over
+Text the client chose (path, method, operation name, its own GraphQL errors) is cut to
+512 bytes, and any other text but a stack to 4 KB (`internal/logger`), because an error
+may quote the request. A `/graphql` body that is not a GraphQL request is logged by its
+size alone. Large query variables are logged as a count and a size, and one operation
+gets at most ten `graphql_error` lines for the client's own mistakes; the `errors` field
+of its `graphql_operation` line has the full count.
+
+Two things are deliberately **not** logged: query arguments (pgx hands them over
 untyped, where redaction by key cannot help) and mutation variables (routinely
 PII). Both show as `[REDACTED]`.
 
@@ -84,6 +91,7 @@ docker compose logs --no-log-prefix app | jq -c 'select(.msg=="http_request")' |
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | GraphQL `code: UNAUTHENTICATED` (401) | No/invalid token; mock off | In dev set `OIDC_MOCK_ENABLED=true` (non-prod) and send `x-mock-sub`, or pass a valid `Authorization: Bearer …`. Check `OIDC_ISSUER/AUDIENCE/JWKS_URI`. |
+| `503` from `/upload`, or GraphQL `code: SERVICE_UNAVAILABLE`, for a signed-in user | The token could not be checked: the identity server or Postgres is down. The user need not sign in again | Look for `jwks refresh failed` (check `OIDC_JWKS_URI`) or `find-or-create profile failed` / `db_query_failed`. On `/upload` with `reason: "Too many uploads in progress"` it is load instead: this copy already holds `config.UploadMaxConcurrent` uploads. |
 | GraphQL `code: FORBIDDEN` (403) | Authenticated but lacks role | Roles live on the DB profile, **not** the token (`auth.RequireRole`). Grant the role in the DB (pgweb `:5100`). |
 | GraphQL `code: INTERNAL_SERVER_ERROR` (500) | Unhandled domain error / panic | Find the `request_id`; the `graphql_error` line has the **unmasked** message even in production, and `graphql_panic` (resolver) or `panic_recovered` (HTTP handler) has the stack. |
 | A request "just hangs" or the app feels slow | A query without an index, or one waiting on a lock | `jq -c 'select(.msg=="db_query_slow")'` — the `sql` and `duration_ms` are on the line, with the `request_id` that caused it. |
@@ -94,9 +102,9 @@ docker compose logs --no-log-prefix app | jq -c 'select(.msg=="http_request")' |
 | `updateProfile` answers `BAD_USER_INPUT`: "avatarUrl must be a file you uploaded" | The key in that link has no `uploads` row naming this profile as its uploader. Three ways to get there: the file really is someone else's; the link was hand-edited; or the upload predates migration `00002`, which added the owner column and left older rows ownerless. The avatar already stored keeps working either way — reads sign what the profile holds. Fix for the third case: upload the image again, or backfill `uploads.uploader_profile_id`. |
 | A file link answers **403**, and the app logged nothing | The request never reached the app — the storage refused it. In private mode (`FILE_VISIBILITY`, the default) a link without a signature is exactly this: someone kept the permanent URL, or a client stripped the query. Ask the API for the file again — every read issues a fresh link. If EVERY link 403s, the bucket is closed but the app thinks it is public, or vice versa: `docker compose up -d` re-runs `garage-init`, which sets the bucket to match the variable. |
 | A file link answers **400** (`Request has expired` / `SignatureDoesNotMatch`) | Expired: the link outlived `FILE_LINK_TTL_MINUTES` — normal for a page cached longer than that; re-read the profile. Mismatched: something rewrote the request between the browser and the bucket. A signature covers host and path, so a proxy that strips a prefix (`handle_path`) or overrides `Host` breaks every link — compare the LiteStack meta-repo's `scale/Caddyfile`, which deliberately does neither. |
-| Upload answers 400; `upload_error` has `error: "sign link … dial tcp …: connect: connection refused"` | The link signer could not reach the storage to learn its region. It asks through `S3_ENDPOINT` (the internal address) on the first upload after a start — so this is `S3_ENDPOINT` pointing somewhere unreachable, or the storage being down, not a problem with `S3_PUBLIC_BASE_URL`. |
+| Upload answers 500; `upload_error` has `error: "read storage region for …"` | The link signer could not reach the storage to learn its region. It asks through `S3_ENDPOINT` (the internal address) on the first upload after a start — so this is `S3_ENDPOINT` pointing somewhere unreachable, or the storage being down, not a problem with `S3_PUBLIC_BASE_URL`. |
 | Upload answers 500; `upload_error` has `reason: "Failed to save metadata"` | Read the `error` field on that line — it names the real cause, either the object storage or Postgres | Storage down locally (`task setup` / `task start:dev` start it, but a manual `docker compose stop garage` or a crash leaves it off): `docker compose up -d garage garage-init`. Otherwise check `S3_ENDPOINT` — that is the address **the app** connects to, not the public `S3_PUBLIC_BASE_URL`. Atomicity is per file: the files committed before the failure keep both their object and their row, and the one that failed leaves neither. |
-| Upload succeeds but the returned link 404s in the browser | `S3_PUBLIC_BASE_URL` wrong | It must be the prefix **the browser** resolves, bucket name included; the URL is that value + `/` + the object key. |
+| Upload succeeds but the returned link 404s in the browser | `S3_PUBLIC_BASE_URL` wrong | It must be the prefix **the browser** resolves; the URL is that value + `/` + the object key. In `private` mode it is exactly `<public S3 API address>/<bucket>`; in `public` mode it is the address that serves the bucket (the dev Garage: `http://localhost:3902`, no path). |
 | Background job “did nothing” | Job failed/panicked silently | Look for `job_failed` / `job_panic` by `type`/`task_id`; inspect queue state in Asynqmon (`:5300`). To find the request that enqueued it, filter by the job line's `request_id`. |
 
 ## Quick reference

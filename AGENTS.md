@@ -24,10 +24,12 @@ Commands are `task <name>` (`go-task <name>` on Arch Linux). Dev tools run as
 
 | Your task | Read |
 |---|---|
-| **Add** a resolver, query, migration, job, REST route, translation; **place** a new package in the layers | [.agents/ARCHITECTURE.md](./.agents/ARCHITECTURE.md) |
+| **Add or change** a resolver, query, migration, job, REST route, translation, env variable; auth, errors, logging, subscriptions; **place** a new package in the layers | [.agents/ARCHITECTURE.md](./.agents/ARCHITECTURE.md) |
 | **Tests**: unit vs integration, what new code must cover, a coverage floor blocks you | [.agents/TESTING.md](./.agents/TESTING.md) |
 | A **gate** is failing | [.agents/QUALITY-GATES.md](./.agents/QUALITY-GATES.md) |
-| **Env** vars, admin **dashboards**, volumes, **deploy** | [.agents/OPERATIONS.md](./.agents/OPERATIONS.md) |
+| **Env** vars, admin **dashboards**, volumes, **deploy**; rate limits, health probes, roles, personal data | [.agents/OPERATIONS.md](./.agents/OPERATIONS.md) |
+| The **reverse proxy** in front of the app: `X-Forwarded-For`, nginx / Caddy settings, checking a live deployment | [.agents/PROXY.md](./.agents/PROXY.md) |
+| **Update dependencies** | inside LiteStack: the meta-repo's ADR-0012, before `task update` |
 | **Triage** a failure from the logs | [docs/DEBUGGING.md](./docs/DEBUGGING.md) |
 | A **seam** with the frontend (schema codegen, auth audience, CORS + WebSockets, `requestId`) | inside LiteStack: the meta-repo's `.agents/CROSS-PROJECT.md` |
 | A change to boundaries, protocols or components | the **architecture model** lives in the LiteStack meta-repo (`docs/architecture/likec4/`) — it moves there, in the same change |
@@ -37,7 +39,8 @@ Commands are `task <name>` (`go-task <name>` on Arch Linux). Dev tools run as
 - **The GraphQL contract holds.** `internal/graph/schema.graphqls` is the source of
   truth and must stay compatible with existing frontends: add fields and types; keep
   operation names, types and the `graphql-transport-ws` subscription protocol as they are.
-- **Edit the source, then run `task gen` and commit its output.** SQL lives in
+- **Edit the source, run `task gen`, `git add` its output, then `task check`** —
+  `gen:check` compares with the git index, so unstaged output reads as stale. SQL lives in
   `db/queries/*.sql`, the API in `schema.graphqls`; `internal/db/sqlc/**`,
   `internal/graph/generated/**` and `internal/graph/model/models_gen.go` are output.
   Resolver bodies in `internal/graph/resolver/*.resolvers.go` are hand-written and

@@ -53,22 +53,6 @@ func (ns NullProfileRole) Value() (driver.Value, error) {
 	return string(ns.ProfileRole), nil
 }
 
-func (e ProfileRole) Valid() bool {
-	switch e {
-	case ProfileRoleADMIN,
-		ProfileRoleUSER:
-		return true
-	}
-	return false
-}
-
-func AllProfileRoleValues() []ProfileRole {
-	return []ProfileRole{
-		ProfileRoleADMIN,
-		ProfileRoleUSER,
-	}
-}
-
 type Profile struct {
 	ID          int32
 	CreatedAt   pgtype.Timestamptz

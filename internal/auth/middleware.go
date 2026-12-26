@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -52,10 +50,14 @@ func NewMiddleware(v *Verifier, p Profiles, mockEnabled bool) *Middleware {
 // left to resolver/route guards (Require / RequireRole / RequireAuth).
 func (m *Middleware) Optional(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Optional never rejects (enforcement is left to resolver guards): a
-		// provider outage simply yields an anonymous request, already logged below.
-		if user, _, _ := m.resolve(r.Context(), bearerToken(r), r.Header.Get("x-mock-sub")); user != nil {
+		// Optional never rejects (enforcement is left to resolver guards), but the
+		// guards must tell an outage from a missing login.
+		user, _, unavailable := m.resolve(r.Context(), bearerToken(r), r.Header.Get("x-mock-sub"))
+		switch {
+		case user != nil:
 			r = r.WithContext(userContext(r.Context(), user))
+		case unavailable:
+			r = r.WithContext(context.WithValue(r.Context(), uncheckedKey{}, true))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -65,12 +67,12 @@ func (m *Middleware) Optional(next http.Handler) http.Handler {
 // e.g. POST /upload).
 func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, _, providerDown := m.resolve(r.Context(), bearerToken(r), r.Header.Get("x-mock-sub"))
-		if providerDown {
-			// The token may well be valid — we just can't reach the OIDC provider
-			// to check it. 503 (not 401) tells the client to retry rather than
-			// re-authenticate.
-			httperr.Write(w, http.StatusServiceUnavailable, "Authentication provider unavailable")
+		user, _, unavailable := m.resolve(r.Context(), bearerToken(r), r.Header.Get("x-mock-sub"))
+		if unavailable {
+			// The token may well be valid — the OIDC provider or the database we need
+			// to check it is down. 503 (not 401) tells the client to retry rather
+			// than re-authenticate.
+			httperr.Write(w, http.StatusServiceUnavailable, "Authentication temporarily unavailable")
 			return
 		}
 		if user == nil {
@@ -81,20 +83,28 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 	})
 }
 
-// AuthenticateCreds resolves a user from raw credentials, returning nil when
-// authentication fails for any reason. Shared by the HTTP middleware (headers)
-// and the WebSocket init func (connection payload), so subscriptions
-// authenticate exactly like queries/mutations. expiresAt is the bearer token's
-// expiry (zero for a mock identity), so a WebSocket can end with its token.
-func (m *Middleware) AuthenticateCreds(ctx context.Context, bearer, mockSub string) (user *sqlc.Profile, expiresAt time.Time) {
-	user, expiresAt, _ = m.resolve(ctx, bearer, mockSub)
-	return user, expiresAt
+// AuthenticateCreds resolves a user from raw credentials; the error is
+// ErrUnauthenticated, or ErrUnavailable when they could not be checked. Shared by
+// the HTTP middleware (headers) and the WebSocket init func (connection payload),
+// so subscriptions authenticate exactly like queries/mutations. expiresAt is the
+// bearer token's expiry (zero for a mock identity), so a WebSocket can end with
+// its token.
+func (m *Middleware) AuthenticateCreds(ctx context.Context, bearer, mockSub string) (user *sqlc.Profile, expiresAt time.Time, err error) {
+	user, expiresAt, unavailable := m.resolve(ctx, bearer, mockSub)
+	switch {
+	case user != nil:
+		return user, expiresAt, nil
+	case unavailable:
+		return nil, time.Time{}, ErrUnavailable
+	default:
+		return nil, time.Time{}, ErrUnauthenticated
+	}
 }
 
 // resolve authenticates raw credentials and reports whether failure was due to
-// the OIDC provider being unreachable (vs. a missing/invalid token), so callers
-// can return 503 instead of a misleading 401.
-func (m *Middleware) resolve(ctx context.Context, bearer, mockSub string) (user *sqlc.Profile, expiresAt time.Time, providerDown bool) {
+// the OIDC provider or the database being down (vs. a missing/invalid token), so
+// callers can return 503 instead of a misleading 401.
+func (m *Middleware) resolve(ctx context.Context, bearer, mockSub string) (user *sqlc.Profile, expiresAt time.Time, unavailable bool) {
 	if m.mockEnabled {
 		if mockSub != "" {
 			if p, err := m.profiles.FindBySub(ctx, mockSub); err == nil && p != nil {
@@ -104,7 +114,7 @@ func (m *Middleware) resolve(ctx context.Context, bearer, mockSub string) (user 
 		p, err := m.profiles.FindOrCreateMockUser(ctx)
 		if err != nil {
 			logger.From(ctx).Error("mock user resolution failed", "error", err)
-			return nil, time.Time{}, false
+			return nil, time.Time{}, true
 		}
 		return &p, time.Time{}, false
 	}
@@ -114,7 +124,7 @@ func (m *Middleware) resolve(ctx context.Context, bearer, mockSub string) (user 
 	}
 	sub, expiresAt, err := m.verifier.Verify(ctx, bearer)
 	if err != nil {
-		if isProviderUnavailable(err) {
+		if errors.Is(err, ErrUnavailable) {
 			logger.From(ctx).Warn("oidc provider unavailable during token verification", "error", err)
 			return nil, time.Time{}, true
 		}
@@ -126,23 +136,9 @@ func (m *Middleware) resolve(ctx context.Context, bearer, mockSub string) (user 
 	p, err := m.profiles.FindOrCreateBySub(ctx, sub)
 	if err != nil {
 		logger.From(ctx).Error("find-or-create profile failed", "error", err)
-		return nil, time.Time{}, false
+		return nil, time.Time{}, true
 	}
 	return &p, expiresAt, false
-}
-
-// isProviderUnavailable reports whether err indicates the OIDC provider could
-// not be reached (network/timeout), as opposed to a genuinely invalid token.
-func isProviderUnavailable(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return true
-	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
-		return true
-	}
-	var urlErr *url.Error
-	return errors.As(err, &urlErr)
 }
 
 // parseBearer splits an "Authorization: Bearer ..." value into its token.

@@ -1,11 +1,13 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -359,4 +361,23 @@ func TestBasicAuth_RejectsEveryCredentialMismatch(t *testing.T) {
 			require.Equal(t, "Unauthorized", payload.Message)
 		})
 	}
+}
+
+// The line is written for refused requests too, so its size must not be the
+// client's to choose: 60 KB paths pushed the kept log history out.
+func TestAccessAndPanicLogs_ClipClientText(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logs, nil))
+	h := RequestLogger(log)(Recoverer(log)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })))
+	long := strings.Repeat("a", 60<<10)
+
+	req := httptest.NewRequest(long, "/"+long, nil)
+	req.RemoteAddr = long
+	h.ServeHTTP(httptest.NewRecorder(), req)
+
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	require.Len(t, lines, 2)
+	require.Contains(t, lines[0], "panic_recovered")
+	require.NotContains(t, logs.String(), long[:513])
 }

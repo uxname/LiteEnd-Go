@@ -70,3 +70,13 @@ func TestSubscribeForUser_UnregistersOnCancel(t *testing.T) {
 	require.False(t, open)
 	require.Eventually(t, func() bool { return ps.listeners(7) == 0 }, time.Second, 5*time.Millisecond)
 }
+
+func TestDispatch_SlowReaderGetsTheLatestState(t *testing.T) {
+	t.Parallel()
+	ps := NewPubSub(nil, slog.New(slog.DiscardHandler))
+	out := ps.SubscribeForUser(t.Context(), 1)
+	for _, bio := range []string{"a", "b", "c"} {
+		ps.dispatch(channelFor(1), `{"ID":1,"id":1,"bio":"`+bio+`","Bio":"`+bio+`"}`)
+	}
+	require.Equal(t, "c", *(<-out).Bio)
+}

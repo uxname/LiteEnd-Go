@@ -1,6 +1,6 @@
 # OpenAPI spec for the REST surface. GraphQL lives at /graphql (see the
 # playground). Keep this in sync with the routes registered in
-# internal/app/app.go — TestOpenAPISpecMatchesRoutes enforces it in CI.
+# internal/app/app.go — TestOpenAPISpecMatchesRoutes enforces it.
 openapi: "3.0.3"
 
 info:
@@ -40,6 +40,9 @@ paths:
         "201": { description: Files uploaded }
         "400": { description: Bad request }
         "401": { description: Unauthorized }
+        "429": { description: Too many requests from this address, the user's hourly file quota is spent, or the user has too many uploads in progress }
+        "500": { description: The storage or the database failed; nothing of the failed file is kept }
+        "503": { description: Too many uploads in progress on this copy, or the caller could not be authenticated because the identity server or the database is down; retry }
 
 components:
   securitySchemes:

@@ -155,7 +155,7 @@ func TestRouter_PropagatesRequestIDHeader(t *testing.T) {
 	// else is replaced, not truncated (a 200 KB header used to reach the log in
 	// full, and a truncated one is still attacker-shaped).
 	for name, id := range map[string]string{
-		"overlong":             strings.Repeat("b", 200),
+		"overlong":             strings.Repeat("z", 200), // not a hex digit: the replacement is a random UUID
 		"with spaces and tags": "<script> alert(1)",
 		"with a slash":         "a/b",
 	} {

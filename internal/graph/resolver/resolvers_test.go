@@ -288,6 +288,13 @@ func TestEchoMutation_AdminEchoesText(t *testing.T) {
 	require.Equal(t, "hello", out)
 }
 
+func TestEchoQuery_ForbiddenForNonAdmin(t *testing.T) {
+	t.Parallel()
+	r := &resolver.Resolver{Log: discardLog()}
+	_, err := r.Query().Echo(userCtx(), "x")
+	require.ErrorIs(t, err, auth.ErrForbidden)
+}
+
 func TestEchoQuery_AdminEchoesText(t *testing.T) {
 	t.Parallel()
 	r := &resolver.Resolver{Log: discardLog()}
@@ -385,7 +392,7 @@ func TestProfileUpdated_BridgesEvents(t *testing.T) {
 	ch := make(chan sqlc.Profile, 1)
 	r := &resolver.Resolver{PubSub: &fakePubSub{ch: ch}, Log: discardLog()}
 
-	out, err := r.Subscription().ProfileUpdated(resolver.WithSubscriptionBudget(userCtx(), 1))
+	out, err := r.Subscription().ProfileUpdated(userCtx())
 	require.NoError(t, err)
 
 	ch <- sqlc.Profile{ID: 2, OidcSub: "user-sub", DisplayName: &name}
@@ -634,28 +641,6 @@ func TestUpdateProfile_OwnershipLookupFailureIsFatal(t *testing.T) {
 	require.Error(t, err)
 }
 
-// A connection may hold only a few live subscriptions: each one pins a
-// goroutine and a listener for as long as the socket lives.
-func TestProfileUpdated_RespectsTheConnectionBudget(t *testing.T) {
-	t.Parallel()
-	r := &resolver.Resolver{PubSub: &fakePubSub{ch: make(chan sqlc.Profile)}, Log: slog.New(slog.DiscardHandler)}
-	conn := resolver.WithSubscriptionBudget(userCtx(), 1)
-	first, cancelFirst := context.WithCancel(conn)
-
-	_, err := r.Subscription().ProfileUpdated(first)
-	require.NoError(t, err)
-	_, err = r.Subscription().ProfileUpdated(conn)
-	require.ErrorContains(t, err, "too many active subscriptions")
-
-	cancelFirst() // the first subscription ends and frees its slot
-	require.Eventually(t, func() bool {
-		sub, cancel := context.WithCancel(conn)
-		defer cancel()
-		_, err := r.Subscription().ProfileUpdated(sub)
-		return err == nil
-	}, time.Second, 5*time.Millisecond)
-}
-
 // Signing is re-checked against ownership on read too, so the "only your own
 // files get signed" invariant does not rest on storedAvatar being the one
 // writer of avatar_url forever.
@@ -686,15 +671,16 @@ func TestMe_OwnStoredAvatarIsSigned(t *testing.T) {
 	require.Contains(t, *out.AvatarURL, "X-Amz-Signature=")
 }
 
-// A subscription only makes sense on a socket, which carries the budget; over
-// plain HTTP it would hold a request open outside any subscription limit.
-func TestProfileUpdated_RefusedOutsideAWebSocket(t *testing.T) {
+// Postgres TEXT refuses a null character: without this check it surfaced as a 500.
+func TestUpdateProfile_RejectsANullCharacter(t *testing.T) {
 	t.Parallel()
-	r := &resolver.Resolver{PubSub: &fakePubSub{ch: make(chan sqlc.Profile)}, Log: discardLog()}
-
-	_, err := r.Subscription().ProfileUpdated(userCtx())
-
-	var gqlErr *gqlerror.Error
-	require.ErrorAs(t, err, &gqlErr)
-	require.Equal(t, "SUBSCRIPTIONS_REQUIRE_WEBSOCKET", gqlErr.Extensions["code"])
+	bad := "a\x00b"
+	ctx := auth.WithUser(context.Background(), &sqlc.Profile{ID: 1})
+	r := &resolver.Resolver{Profiles: fakeProfiles{}}
+	for _, in := range []model.ProfileUpdateInput{{Bio: &bad}, {DisplayName: &bad}, {AvatarURL: &bad}} {
+		_, err := r.Mutation().UpdateProfile(ctx, in)
+		var gqlErr *gqlerror.Error
+		require.ErrorAs(t, err, &gqlErr)
+		require.Equal(t, "BAD_USER_INPUT", gqlErr.Extensions["code"])
+	}
 }

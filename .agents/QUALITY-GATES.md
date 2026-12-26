@@ -21,9 +21,9 @@ Run it by hand before committing. It fails on:
 7. **Secrets** (`gitleaks`, **skipped with a warning if gitleaks is absent** — a green
    run on a machine without it proves nothing).
 
-> `gen:check` regenerates and then diffs the **working tree**, so a legitimate
-> regeneration reads as "stale" until you `git add` it. That is why a codegen-tool
-> bump needs `task gen` → `git add` → `task check`, in that order.
+> `gen:check` regenerates and then compares the output with the git **index**, new files
+> included, so correct output reads as "stale or not staged" until you `git add` it.
+> The order is always `task gen` → `git add` → `task check`.
 
 ## pre-push — `task test:cov`, `task vuln`, `task secrets:history`
 

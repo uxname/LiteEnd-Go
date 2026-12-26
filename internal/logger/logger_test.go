@@ -4,26 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-// newTestLogger mirrors New but writes to buf, so the handler under test —
-// including its ReplaceAttr hook — is the one the app really installs.
-func newTestLogger(buf *bytes.Buffer, level slog.Level) *slog.Logger {
-	return slog.New(slog.NewJSONHandler(buf, &slog.HandlerOptions{
-		Level:       level,
-		ReplaceAttr: redactSensitive,
-	}))
-}
-
 // logLine logs one message through the handler and returns the decoded JSON.
 func logLine(t *testing.T, attrs ...any) map[string]any {
 	t.Helper()
 	var buf bytes.Buffer
-	newTestLogger(&buf, slog.LevelInfo).Info("msg", attrs...)
+	NewTo(&buf, slog.LevelInfo).Info("msg", attrs...)
 	var line map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &line))
 	return line
@@ -70,6 +64,38 @@ func TestRedactSensitive_NilAnyValueSurvives(t *testing.T) {
 	line := logLine(t, "payload", nil)
 	require.Contains(t, line, "payload")
 	require.Nil(t, line["payload"])
+}
+
+// Whatever a call site forgets to clip is still bounded: an error may quote a
+// 10 MB request body.
+func TestLogger_BoundsEveryTextButTheStack(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", 60<<10)
+	line := logLine(t, "text", long, "error", errors.New(long), "stack", long, "short", errors.New("boom"))
+
+	for _, key := range []string{"text", "error"} {
+		require.Less(t, len(fmt.Sprint(line[key])), 5<<10, key)
+		require.Contains(t, line[key], "[61440 bytes]", key)
+	}
+	require.Equal(t, long, line["stack"])
+	require.Equal(t, "boom", line["short"])
+}
+
+type pointerError struct{ msg string }
+
+func (e *pointerError) Error() string { return e.msg }
+
+// A log line must never be what crashes the request.
+func TestLogger_SurvivesATypedNilError(t *testing.T) {
+	t.Parallel()
+	var e *pointerError
+	require.Equal(t, "<nil>", logLine(t, "error", error(e))["error"])
+}
+
+func TestClip(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "/graphql", Clip("/graphql"))
+	require.Len(t, Clip(strings.Repeat("a", 60<<10)), 512)
 }
 
 func TestSensitiveKeyAndRedactValue(t *testing.T) {

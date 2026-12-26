@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,8 +181,8 @@ func TestWebsocket_OperationCompletesWithoutPanic(t *testing.T) {
 // expiringAuth authenticates every socket as one USER whose token expires at exp.
 type expiringAuth struct{ exp time.Time }
 
-func (a expiringAuth) AuthenticateCreds(context.Context, string, string) (*sqlc.Profile, time.Time) {
-	return &sqlc.Profile{ID: 7, Roles: []sqlc.ProfileRole{sqlc.ProfileRoleUSER}}, a.exp
+func (a expiringAuth) AuthenticateCreds(context.Context, string, string) (*sqlc.Profile, time.Time, error) {
+	return &sqlc.Profile{ID: 7, Roles: []sqlc.ProfileRole{sqlc.ProfileRoleUSER}}, a.exp, nil
 }
 
 // wsCloseStatus waits for the server to close conn and returns the close code.
@@ -205,6 +207,32 @@ func TestWebsocket_AnonymousInitRejected(t *testing.T) {
 	conn := wsDial(t, url, map[string]any{})
 
 	require.Equal(t, coderws.StatusCode(wsCloseUnauthorized), wsCloseStatus(t, conn, 5*time.Second))
+}
+
+// outageAuth accepts the first ok sockets/operations, then cannot check any more.
+type outageAuth struct{ ok atomic.Int32 }
+
+func (a *outageAuth) AuthenticateCreds(context.Context, string, string) (*sqlc.Profile, time.Time, error) {
+	if a.ok.Add(-1) < 0 {
+		return nil, time.Time{}, auth.ErrUnavailable
+	}
+	return &sqlc.Profile{ID: 7, Roles: []sqlc.ProfileRole{sqlc.ProfileRoleUSER}}, time.Time{}, nil
+}
+
+// An outage is not a refusal: a client told "unauthorized" signs its user out.
+func TestWebsocket_AuthOutageIsNotUnauthorized(t *testing.T) {
+	t.Parallel()
+	url, _ := wsTestServer(t, newHandler(&resolver.Resolver{}, &outageAuth{}, nil, true, nil, testLimits))
+	require.Equal(t, coderws.StatusTryAgainLater, wsCloseStatus(t, wsDial(t, url, map[string]any{}), 5*time.Second))
+
+	once := &outageAuth{}
+	once.ok.Store(1)
+	url, _ = wsTestServer(t, newHandler(&resolver.Resolver{}, once, nil, true, nil, testLimits))
+	conn := wsDial(t, url, map[string]any{})
+	wsAck(t, conn)
+	refused := string(wsRun(t, conn, "1", "{ __typename }")[0].Payload)
+	require.Contains(t, refused, `"SERVICE_UNAVAILABLE"`)
+	require.Contains(t, refused, "requestId")
 }
 
 // Net/http drops its deadlines on hijack, so a socket that never sends
@@ -306,7 +334,8 @@ func TestHTTP_OperationIsNotChargedTwice(t *testing.T) {
 	require.Empty(t, lim.charged())
 }
 
-// One socket may hold at most WSMaxSubscriptionsPerConn live subscriptions.
+// One socket may hold at most WSMaxSubscriptionsPerConn live subscriptions, and
+// ending one frees its slot.
 func TestWebsocket_SubscriptionsCappedPerConnection(t *testing.T) {
 	t.Parallel()
 	res := &resolver.Resolver{PubSub: profile.NewPubSub(nil, slog.New(slog.DiscardHandler)), Log: slog.New(slog.DiscardHandler)}
@@ -317,18 +346,47 @@ func TestWebsocket_SubscriptionsCappedPerConnection(t *testing.T) {
 	defer cancel()
 	raw, err := json.Marshal(map[string]any{"query": "subscription { profileUpdated { id } }"})
 	require.NoError(t, err)
-
-	for i := range config.WSMaxSubscriptionsPerConn + 1 {
-		require.NoError(t, wsjson.Write(ctx, conn, wsFrame{ID: strconv.Itoa(i), Type: "subscribe", Payload: raw}))
+	subscribe := func(id string) {
+		require.NoError(t, wsjson.Write(ctx, conn, wsFrame{ID: id, Type: "subscribe", Payload: raw}))
 	}
-	for {
-		f, err := wsRead(t, conn, 5*time.Second)
-		require.NoError(t, err)
-		if f.Type == "error" || (f.Type == "next" && strings.Contains(string(f.Payload), "errors")) {
-			require.Contains(t, string(f.Payload), "TOO_MANY_SUBSCRIPTIONS")
-			return
+	refusal := func(within time.Duration) string {
+		for {
+			f, err := wsRead(t, conn, within)
+			if err != nil {
+				return ""
+			}
+			if f.Type == "error" || (f.Type == "next" && strings.Contains(string(f.Payload), "errors")) {
+				return string(f.Payload)
+			}
 		}
 	}
+
+	for i := range config.WSMaxSubscriptionsPerConn + 1 {
+		subscribe(strconv.Itoa(i))
+	}
+	require.Contains(t, refusal(5*time.Second), "TOO_MANY_SUBSCRIPTIONS")
+
+	require.NoError(t, wsjson.Write(ctx, conn, wsFrame{ID: "0", Type: "complete"}))
+	time.Sleep(100 * time.Millisecond) // the server ends the subscription on its own goroutine
+	subscribe("again")
+	require.Empty(t, refusal(300*time.Millisecond))
+}
+
+// A subscription only makes sense on a socket, which carries the cap; over plain
+// HTTP it would hold a request open outside any subscription limit.
+func TestHTTP_SubscriptionRefused(t *testing.T) {
+	t.Parallel()
+	url, logs := wsTestServer(t, mockHandler(&resolver.Resolver{}))
+	resp, err := http.Post(strings.Replace(url, "ws", "http", 1), "application/json",
+		strings.NewReader(`{"query":"subscription { profileUpdated { id } }"}`))
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+
+	require.Contains(t, string(body), "SUBSCRIPTIONS_REQUIRE_WEBSOCKET")
+	require.Contains(t, string(body), "requestId")
+	require.Equal(t, 1, strings.Count(logs.String(), "graphql_error"))
 }
 
 // An operation is charged before any parse or validation work: one rejected
@@ -353,10 +411,10 @@ type mutableAuth struct {
 	roles []sqlc.ProfileRole
 }
 
-func (a *mutableAuth) AuthenticateCreds(context.Context, string, string) (*sqlc.Profile, time.Time) {
+func (a *mutableAuth) AuthenticateCreds(context.Context, string, string) (*sqlc.Profile, time.Time, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return &sqlc.Profile{ID: 7, Roles: append([]sqlc.ProfileRole(nil), a.roles...)}, time.Time{}
+	return &sqlc.Profile{ID: 7, Roles: append([]sqlc.ProfileRole(nil), a.roles...)}, time.Time{}, nil
 }
 
 func (a *mutableAuth) set(roles ...sqlc.ProfileRole) {

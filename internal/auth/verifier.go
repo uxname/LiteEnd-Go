@@ -46,10 +46,15 @@ type claims struct {
 }
 
 // Verify validates a raw bearer token and returns its subject (sub) and expiry.
+// ErrUnavailable means the token could not be checked, not that it is bad.
 // The expiry lets long-lived connections (WebSocket) end when the token does.
 func (v *Verifier) Verify(ctx context.Context, rawToken string) (sub string, expiry time.Time, err error) {
-	tok, err := v.verifier.Verify(ctx, rawToken)
+	var unchecked bool
+	tok, err := v.verifier.Verify(context.WithValue(ctx, uncheckedTokenKey{}, &unchecked), rawToken)
 	if err != nil {
+		if unchecked {
+			return "", time.Time{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
+		}
 		return "", time.Time{}, fmt.Errorf("verify token: %w", err)
 	}
 	var c claims

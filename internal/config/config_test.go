@@ -1,8 +1,12 @@
 package config
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -356,5 +360,27 @@ func TestLoad_RejectsImpossibleLinkLifetimes(t *testing.T) {
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "FILE_LINK_TTL_MINUTES")
 		})
+	}
+}
+
+// A variable config reads but a compose file does not list never reaches the
+// container on a host without a .env, and the default silently applies.
+func TestEnvIsWiredEverywhere(t *testing.T) {
+	t.Parallel()
+	devOnly := []string{"DB_STUDIO_PORT", "REDIS_STUDIO_PORT", "ASYNQMON_PORT", "S3_STUDIO_PORT"} // dashboard links
+	for file, line := range map[string]string{
+		".env.example":            `(?m)^%s=`,
+		"docker-compose.yml":      `(?m)^      %s: `,
+		"docker-compose.prod.yml": `(?m)^      %s: `,
+	} {
+		raw, err := os.ReadFile("../../" + file)
+		require.NoError(t, err)
+		for f := range reflect.TypeFor[Config]().Fields() {
+			name, _, _ := strings.Cut(f.Tag.Get("env"), ",")
+			if file == "docker-compose.prod.yml" && slices.Contains(devOnly, name) {
+				continue
+			}
+			require.Regexp(t, fmt.Sprintf(line, name), string(raw), "%s does not list %s", file, name)
+		}
 	}
 }

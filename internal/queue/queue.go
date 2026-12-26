@@ -30,6 +30,9 @@ const dedupTTL = 60 * time.Second
 // concurrency matches the BullMQ worker concurrency (5).
 const concurrency = 5
 
+// defaultQueue is the queue asynq uses when a task names none.
+const defaultQueue = "default"
+
 // maxRetry matches the BullMQ retry policy (3 attempts).
 const maxRetry = 3
 
@@ -45,14 +48,18 @@ type TestJobPayload struct {
 
 // Client enqueues background jobs.
 type Client struct {
-	client *asynq.Client
+	client    *asynq.Client
+	inspector *asynq.Inspector
 }
 
 // NewClient builds an enqueuer reusing the shared go-redis client. It takes no
 // logger: enqueueing always happens in request scope, so it logs through
 // logger.From(ctx) and keeps the request_id.
 func NewClient(rdb redis.UniversalClient) *Client {
-	return &Client{client: asynq.NewClientFromRedisClient(rdb)}
+	return &Client{
+		client:    asynq.NewClientFromRedisClient(rdb),
+		inspector: asynq.NewInspectorFromRedisClient(rdb),
+	}
 }
 
 // Close releases the underlying asynq client.
@@ -77,15 +84,20 @@ func (c *Client) AddTestJob(ctx context.Context, userID int32, message string) e
 	task := asynq.NewTask(TaskTypeTest, payload)
 	taskID := testJobTaskID(userID, message)
 
-	_, err = c.client.EnqueueContext(
-		ctx, task,
+	opts := []asynq.Option{
 		asynq.TaskID(taskID),      // dedup by user and message
 		asynq.Retention(dedupTTL), // keep id ~60s after completion
 		asynq.MaxRetry(maxRetry),
-	)
-	// A conflicting id means the same message is already queued/recent — that is
-	// the intended dedup behaviour, so report success.
-	if errors.Is(err, asynq.ErrTaskIDConflict) || errors.Is(err, asynq.ErrDuplicateTask) {
+	}
+	_, err = c.client.EnqueueContext(ctx, task, opts...)
+	// A job that ran out of retries keeps its id in the archive for 90 days, and
+	// that is not a duplicate: drop it and enqueue again.
+	if errors.Is(err, asynq.ErrTaskIDConflict) && c.dropArchived(taskID) {
+		_, err = c.client.EnqueueContext(ctx, task, opts...)
+	}
+	// Any other conflicting id means the same message is already queued/recent —
+	// that is the intended dedup behaviour, so report success.
+	if errors.Is(err, asynq.ErrTaskIDConflict) {
 		logger.From(ctx).Debug("test job deduplicated", "task_id", taskID)
 		return nil
 	}
@@ -93,6 +105,13 @@ func (c *Client) AddTestJob(ctx context.Context, userID int32, message string) e
 		return fmt.Errorf("enqueue test job: %w", err)
 	}
 	return nil
+}
+
+// dropArchived deletes the task if it failed for good and reports whether it did.
+func (c *Client) dropArchived(taskID string) bool {
+	info, err := c.inspector.GetTaskInfo(defaultQueue, taskID)
+	return err == nil && info.State == asynq.TaskStateArchived &&
+		c.inspector.DeleteTask(defaultQueue, taskID) == nil
 }
 
 // testJobTaskID is the dedup id of a test job. It is scoped to the caller, so
@@ -232,7 +251,11 @@ func (w *Worker) handleTest(ctx context.Context, t *asynq.Task) error {
 	// variables are kept out of the GraphQL log for the same reason).
 	log := logger.From(ctx)
 	log.Info("processing test job", "message_len", len(p.Message), "date", p.Date)
-	time.Sleep(time.Second) // mirror the TS 1s simulated work
+	select { // mirror the TS 1s simulated work; the job's deadline or a cancel ends it early
+	case <-time.After(time.Second):
+	case <-ctx.Done():
+		return fmt.Errorf("test job interrupted: %w", ctx.Err())
+	}
 	log.Info("finished test job", "message_len", len(p.Message))
 	return nil
 }

@@ -3,11 +3,8 @@ package auth
 import (
 	"context"
 	"errors"
-	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -44,7 +41,7 @@ func newMockMiddleware(p Profiles) *Middleware {
 func TestAuthenticateCreds_MockDefaultUser(t *testing.T) {
 	t.Parallel()
 	m := newMockMiddleware(fakeProfiles{mockUser: sqlc.Profile{ID: 42, OidcSub: "mock-oidc-sub"}})
-	user, _ := m.AuthenticateCreds(context.Background(), "", "")
+	user, _, _ := m.AuthenticateCreds(context.Background(), "", "")
 	require.NotNil(t, user)
 	require.Equal(t, int32(42), user.ID)
 }
@@ -55,7 +52,7 @@ func TestAuthenticateCreds_MockSubImpersonation(t *testing.T) {
 		mockUser: sqlc.Profile{ID: 42},
 		bySub:    map[string]sqlc.Profile{"alice": {ID: 7, OidcSub: "alice"}},
 	})
-	user, _ := m.AuthenticateCreds(context.Background(), "", "alice")
+	user, _, _ := m.AuthenticateCreds(context.Background(), "", "alice")
 	require.NotNil(t, user)
 	require.Equal(t, int32(7), user.ID, "x-mock-sub should impersonate the matching profile")
 }
@@ -63,7 +60,7 @@ func TestAuthenticateCreds_MockSubImpersonation(t *testing.T) {
 func TestAuthenticateCreds_NoMockNoBearerIsNil(t *testing.T) {
 	t.Parallel()
 	m := NewMiddleware(nil, fakeProfiles{}, false)
-	user, _ := m.AuthenticateCreds(context.Background(), "", "")
+	user, _, _ := m.AuthenticateCreds(context.Background(), "", "")
 	require.Nil(t, user)
 }
 
@@ -78,7 +75,7 @@ func (failingMockProfiles) FindOrCreateMockUser(context.Context) (sqlc.Profile, 
 func TestAuthenticateCreds_MockUserLookupFailureIsAnonymous(t *testing.T) {
 	t.Parallel()
 	m := newMockMiddleware(failingMockProfiles{})
-	user, _ := m.AuthenticateCreds(context.Background(), "", "")
+	user, _, _ := m.AuthenticateCreds(context.Background(), "", "")
 	require.Nil(t, user)
 }
 
@@ -109,27 +106,4 @@ func TestRequireAuth_PassesAuthenticatedUserDownstream(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NotNil(t, seen, "the guarded handler must see the user in its context")
 	require.Equal(t, int32(42), seen.ID)
-}
-
-// --- isProviderUnavailable: decides 503 (retry) vs 401 (re-authenticate) ---
-
-func TestIsProviderUnavailable(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{"deadline exceeded", context.DeadlineExceeded, true},
-		{"canceled", context.Canceled, true},
-		{"wrapped net error", fmt.Errorf("jwks: %w", &net.DNSError{IsTimeout: true}), true},
-		{"wrapped url error", fmt.Errorf("fetch: %w", &url.Error{Op: "Get", Err: errors.New("boom")}), true},
-		{"invalid token", errors.New("token signature is invalid"), false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			require.Equal(t, c.want, isProviderUnavailable(c.err))
-		})
-	}
 }

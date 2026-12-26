@@ -2,6 +2,9 @@ version: "2"
 
 run:
   timeout: 5m
+  # Two commits at once (another clone, another project) must not fail each other
+  # on golangci-lint's machine-wide lock.
+  allow-parallel-runners: true
   build-tags:
     - integration
 

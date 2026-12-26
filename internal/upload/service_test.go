@@ -205,7 +205,7 @@ const pngMagic = "\x89PNG\r\n\x1a\n"
 func TestProcessFile_RejectsDisallowedMime(t *testing.T) {
 	t.Parallel()
 	s, store := newSvc(t)
-	f, err := s.ProcessFile(context.Background(), "x.txt", "text/plain", strings.NewReader("hi"))
+	f, err := s.ProcessFile("x.txt", "text/plain", strings.NewReader("hi"))
 	require.ErrorIs(t, err, ErrDisallowedMime, "non-image must be rejected")
 	require.Nil(t, f)
 	require.Empty(t, store.objects)
@@ -216,7 +216,7 @@ func TestProcessFile_RejectsSpoofedContent(t *testing.T) {
 	s, store := newSvc(t)
 	// Declared image/png, but the bytes are plain text — content sniffing must
 	// reject it regardless of the client-supplied content-type.
-	f, err := s.ProcessFile(context.Background(), "evil.png", "image/png", strings.NewReader("this is not an image"))
+	f, err := s.ProcessFile("evil.png", "image/png", strings.NewReader("this is not an image"))
 	require.ErrorIs(t, err, ErrDisallowedMime, "spoofed content-type must be rejected by sniffing")
 	require.Nil(t, f)
 	require.Empty(t, store.objects)
@@ -229,7 +229,7 @@ func TestProcessFile_KeepsTheWholeBodyOfAFileLongerThanTheSniffWindow(t *testing
 	s, _ := newSvc(t)
 
 	body := pngMagic + strings.Repeat("a", sniffLen*3)
-	f, err := s.ProcessFile(context.Background(), "pic.png", "image/png", strings.NewReader(body))
+	f, err := s.ProcessFile("pic.png", "image/png", strings.NewReader(body))
 	require.NoError(t, err)
 	require.Equal(t, body, string(f.data))
 	require.Equal(t, int64(len(body)), f.size)
@@ -242,7 +242,9 @@ func TestC5_UploadIsCommittedToObjectStorage(t *testing.T) {
 	t.Parallel()
 	s, store := newSvc(t)
 
-	f, err := s.ProcessFile(context.Background(), "pic.png", "image/png", strings.NewReader(pngMagic+"data"))
+	before := relativeDir(time.Now().UTC())
+	f, err := s.ProcessFile("pic.png", "image/png", strings.NewReader(pngMagic+"data"))
+	after := relativeDir(time.Now().UTC())
 	require.NoError(t, err)
 	require.NotNil(t, f)
 	require.Empty(t, store.objects, "nothing is stored before the batch is committed")
@@ -250,20 +252,19 @@ func TestC5_UploadIsCommittedToObjectStorage(t *testing.T) {
 	require.NoError(t, s.SaveMetadata(context.Background(), []*SavedFile{f}, "10.0.0.1", testOwnerID))
 
 	require.Len(t, store.objects, 1, "exactly one object must be stored")
-	obj, ok := store.objects[f.key]
+	obj, ok := store.objects[f.Key]
 	require.True(t, ok, "the object must be stored under the returned key")
 	require.Equal(t, "uploads", obj.bucket)
 	require.Equal(t, pngMagic+"data", string(obj.data))
 	require.Equal(t, "image/png", obj.contentType, "stored mime is derived from content, not the header")
 
-	require.Equal(t, relativeDir(time.Now().UTC()), path.Dir(f.key), "key keeps the YYYY/MM/DD/HH-MM layout")
-	name := strings.TrimSuffix(path.Base(f.key), ".png")
+	require.Contains(t, []string{before, after}, path.Dir(f.Key), "key keeps the YYYY/MM/DD/HH-MM layout")
+	name := strings.TrimSuffix(path.Base(f.Key), ".png")
 	_, uuidErr := uuid.Parse(name)
 	require.NoError(t, uuidErr, "the object name is a UUID, not the client filename")
-	require.Equal(t, path.Base(f.key), f.Filename)
+	require.Equal(t, path.Base(f.Key), f.Filename)
 
-	require.Equal(t, f.key, f.Key, "the permanent object key is returned alongside the link")
-	require.True(t, strings.HasPrefix(f.Path, testPublicURL+"/"+f.key+"?"),
+	require.True(t, strings.HasPrefix(f.Path, testPublicURL+"/"+f.Key+"?"),
 		"the link is the signed form of S3_PUBLIC_BASE_URL + key, got %q", f.Path)
 	require.Contains(t, f.Path, "X-Amz-Signature=", "private files are served through a signed link")
 
@@ -293,10 +294,10 @@ func TestC5_HostileFilenameNeverShapesTheKey(t *testing.T) {
 	t.Parallel()
 	s, _ := newSvc(t)
 	for _, name := range []string{"evil.html", "../../../etc/passwd", "pic.svg", "x.png\x00.html"} {
-		f, err := s.ProcessFile(context.Background(), name, "image/png", strings.NewReader(pngMagic+"data"))
+		f, err := s.ProcessFile(name, "image/png", strings.NewReader(pngMagic+"data"))
 		require.NoError(t, err)
-		require.Equal(t, ".png", path.Ext(f.key), "key %q built from %q", f.key, name)
-		require.NotContains(t, f.key, "..")
+		require.Equal(t, ".png", path.Ext(f.Key), "key %q built from %q", f.Key, name)
+		require.NotContains(t, f.Key, "..")
 	}
 }
 
@@ -311,12 +312,12 @@ func TestC5_StoredObjectCarriesDispositionAndCaching(t *testing.T) {
 	} {
 		s, store := newSvc(t)
 		s.public = public
-		f, err := s.ProcessFile(context.Background(), "evil.html", "image/png", strings.NewReader(pngMagic+"data"))
+		f, err := s.ProcessFile("evil.html", "image/png", strings.NewReader(pngMagic+"data"))
 		require.NoError(t, err)
 		require.NoError(t, s.SaveMetadata(context.Background(), []*SavedFile{f}, "10.0.0.1", testOwnerID))
 
-		obj := store.objects[f.key]
-		require.Equal(t, `inline; filename="`+path.Base(f.key)+`"`, obj.disposition)
+		obj := store.objects[f.Key]
+		require.Equal(t, `inline; filename="`+path.Base(f.Key)+`"`, obj.disposition)
 		require.Equal(t, wantCache, obj.cache)
 	}
 }
@@ -326,7 +327,7 @@ func TestC5_ProcessFileRejectsOversizedFile(t *testing.T) {
 	s, store := newSvc(t)
 	body := strings.NewReader(pngMagic + strings.Repeat("a", 5*1024*1024))
 
-	f, err := s.ProcessFile(context.Background(), "big.png", "image/png", body)
+	f, err := s.ProcessFile("big.png", "image/png", body)
 	require.ErrorIs(t, err, ErrFileTooLarge)
 	require.Nil(t, f)
 	require.Empty(t, store.objects, "an oversized file must not reach the storage")
@@ -338,9 +339,9 @@ func TestC5_ProcessFileRejectsOversizedFile(t *testing.T) {
 func TestC5_AbandonedBatchStoresNothing(t *testing.T) {
 	t.Parallel()
 	s, store := newSvc(t)
-	f, err := s.ProcessFile(context.Background(), "pic.png", "image/png", strings.NewReader(pngMagic+"data"))
+	f, err := s.ProcessFile("pic.png", "image/png", strings.NewReader(pngMagic+"data"))
 	require.NoError(t, err)
-	require.NotEmpty(t, f.key, "the file is buffered and already knows the key it would get")
+	require.NotEmpty(t, f.Key, "the file is buffered and already knows the key it would get")
 
 	require.Empty(t, store.objects, "an abandoned upload must leave no object behind")
 	require.Empty(t, store.removed, "and nothing to delete either")
@@ -353,12 +354,12 @@ func TestC5_MetadataFailureRemovesStoredObjects(t *testing.T) {
 	s, store := newSvc(t)
 	s.q = &failingWriter{err: os.ErrPermission}
 
-	f, err := s.ProcessFile(context.Background(), "pic.png", "image/png", strings.NewReader(pngMagic+"data"))
+	f, err := s.ProcessFile("pic.png", "image/png", strings.NewReader(pngMagic+"data"))
 	require.NoError(t, err)
 
 	err = s.SaveMetadata(context.Background(), []*SavedFile{f}, "10.0.0.1", testOwnerID)
 	require.ErrorIs(t, err, os.ErrPermission)
-	require.Equal(t, []string{f.key}, store.removed, "the stored object must not outlive the failed batch")
+	require.Equal(t, []string{f.Key}, store.removed, "the stored object must not outlive the failed batch")
 }
 
 // C5: the query layer has no transaction, so atomicity is per file, not per
@@ -377,7 +378,7 @@ func TestC5_BatchFailureKeepsCommittedFilesAndRollsBackOnlyTheFailedOne(t *testi
 	files := make([]*SavedFile, 0, 3)
 	for i := range 3 {
 		f, err := s.ProcessFile(
-			context.Background(), fmt.Sprintf("pic%d.png", i), "image/png", strings.NewReader(pngMagic+"data"),
+			fmt.Sprintf("pic%d.png", i), "image/png", strings.NewReader(pngMagic+"data"),
 		)
 		require.NoError(t, err)
 		files = append(files, f)
@@ -386,15 +387,15 @@ func TestC5_BatchFailureKeepsCommittedFilesAndRollsBackOnlyTheFailedOne(t *testi
 	err := s.SaveMetadata(context.Background(), files, "10.0.0.1", testOwnerID)
 	require.ErrorIs(t, err, os.ErrPermission, "a failed row insert must fail the call")
 
-	require.Equal(t, []string{files[0].key}, w.committed, "the batch must stop at the failure")
+	require.Equal(t, []string{files[0].Key}, w.committed, "the batch must stop at the failure")
 	require.Equal(t, 2, w.calls, "the third file must never reach the database")
 
 	// The committed row keeps its object: this is the assertion the old
 	// batch-wide rollback broke.
-	require.Contains(t, store.objects, files[0].key, "a committed row must keep its object")
+	require.Contains(t, store.objects, files[0].Key, "a committed row must keep its object")
 	// Only the failed file's object is rolled back, and the third was never put.
-	require.Equal(t, []string{files[1].key}, store.removed, "only the failed file's object may be removed")
-	require.Equal(t, []string{files[0].key}, mapKeys(store.objects), "the bucket holds exactly the committed file")
+	require.Equal(t, []string{files[1].Key}, store.removed, "only the failed file's object may be removed")
+	require.Equal(t, []string{files[0].Key}, mapKeys(store.objects), "the bucket holds exactly the committed file")
 }
 
 // mapKeys is the object-store contents as a comparable list.
@@ -594,11 +595,11 @@ func TestSaveMetadata_RecordsTheOwner(t *testing.T) {
 	writer, ok := s.q.(*fakeWriter)
 	require.True(t, ok)
 
-	f, err := s.ProcessFile(t.Context(), "pic.png", "image/png", strings.NewReader(pngMagic+"data"))
+	f, err := s.ProcessFile("pic.png", "image/png", strings.NewReader(pngMagic+"data"))
 	require.NoError(t, err)
 	require.NoError(t, s.SaveMetadata(t.Context(), []*SavedFile{f}, "203.0.113.1", testOwnerID))
 
-	row, err := writer.GetUploadByFilepath(t.Context(), f.key)
+	row, err := writer.GetUploadByFilepath(t.Context(), f.Key)
 	require.NoError(t, err)
 	require.NotNil(t, row.UploaderProfileID)
 	require.Equal(t, testOwnerID, *row.UploaderProfileID)
@@ -612,10 +613,21 @@ func TestC5_OriginalFilenameIsBounded(t *testing.T) {
 	s, _ := newSvc(t)
 	name := strings.Repeat("я", 5000) + ".png" // 2-byte runes
 
-	f, err := s.ProcessFile(context.Background(), name, "image/png", strings.NewReader(pngMagic+"data"))
+	f, err := s.ProcessFile(name, "image/png", strings.NewReader(pngMagic+"data"))
 
 	require.NoError(t, err)
 	require.LessOrEqual(t, len(f.originalFilename), 255)
 	require.True(t, utf8.ValidString(f.originalFilename))
 	require.True(t, strings.HasPrefix(name, f.originalFilename))
+}
+
+// Postgres TEXT refuses both, and the client saw a 500 for its own bad name.
+func TestProcessFile_FilenameIsStorableText(t *testing.T) {
+	t.Parallel()
+	s, _ := newSvc(t)
+
+	f, err := s.ProcessFile("a\x00\xff.png", "image/png", strings.NewReader(pngMagic+"data"))
+
+	require.NoError(t, err)
+	require.Equal(t, "a\uFFFD.png", f.originalFilename)
 }

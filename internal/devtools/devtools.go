@@ -86,21 +86,21 @@ func DevLauncher(links []Link) http.HandlerFunc {
 // scalarVersion pins the API reference bundle EXACTLY — not @latest, not a
 // major range. The page runs third-party JavaScript behind our own basic auth,
 // so a floating tag would let a compromised release walk straight in.
-const scalarVersion = "1.69.2"
+const scalarVersion = "1.89.0"
 
 // scalarSRI is the subresource-integrity hash of that exact bundle, verified
 // against the npm tarball of the same version. Pinning the version stops a new
 // release from sneaking in; this stops the CDN from serving something else
 // under the pinned one. Bumping scalarVersion without recomputing this leaves a
 // blank page — which is the point, and TestScalarUI_… says how to recompute it.
-const scalarSRI = "sha384-WIChsUVC1uJ+G1lFA6lPYzOUgXAe8dVxUFIZ7lcENNtV34Esuo81NIxsj8EAQeHB"
+const scalarSRI = "sha384-xe2T/vWpnA8/GyHv6E94/qAF/Ajwj9UzVI2Q5fRon0voFzu5RRIIc+3+XDsFp5zB"
 
 // scalarUIHTML renders the reference page. proxyUrl is blanked (the default
 // routes requests through proxy.scalar.com) and withDefaultFonts is off (the
-// default pulls fonts from fonts.scalar.com). The bundle also calls its own
-// registry on api.scalar.com when the page opens, with no option to switch that
-// off, so connect-src above is what actually stops it: these pages talk to
-// jsdelivr and to us, and to nobody else.
+// default pulls fonts from fonts.scalar.com). The bundle can still call its own
+// registry on api.scalar.com, with no option to switch that off, so connect-src
+// above is what actually stops it: these pages talk to jsdelivr and to us, and to
+// nobody else.
 const scalarUIHTML = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <title>LiteEnd-Go API</title><meta name="viewport" content="width=device-width, initial-scale=1"></head>
 <body><div id="app"></div>

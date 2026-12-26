@@ -93,3 +93,10 @@ func TestErrorPresenter_ProductionLogsUnmaskedMessage(t *testing.T) {
 	require.Equal(t, "connection string leak", line["error"],
 		"the log keeps the original message the client never sees")
 }
+
+func TestErrorPresenter_AuthOutageIsNotUnauthenticated(t *testing.T) {
+	t.Parallel()
+	gqlErr := newErrorPresenter(true)(context.Background(), auth.ErrUnavailable)
+	require.Equal(t, "SERVICE_UNAVAILABLE", gqlErr.Extensions["code"])
+	require.Equal(t, 503, gqlErr.Extensions["statusCode"])
+}
