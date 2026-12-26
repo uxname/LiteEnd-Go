@@ -440,3 +440,41 @@ func TestWebsocket_RevokedRoleStopsWorkingOnAnOpenSocket(t *testing.T) {
 	require.Contains(t, string(before[0].Payload), `"echo":"hi"`)
 	require.Contains(t, string(after[0].Payload), `"FORBIDDEN"`)
 }
+
+// blockableAuth accepts its user until block is set, like the operator's UPDATE.
+type blockableAuth struct{ block atomic.Bool }
+
+func (a *blockableAuth) AuthenticateCreds(context.Context, string, string) (*sqlc.Profile, time.Time, error) {
+	if a.block.Load() {
+		return nil, time.Time{}, auth.ErrBlocked
+	}
+	return &sqlc.Profile{ID: 7}, time.Time{}, nil
+}
+
+// An open socket, and so every subscription on it, ends once its user is
+// blocked; a new one is refused with the ACCOUNT_BLOCKED reason.
+func TestWebsocket_BlockedUserIsDisconnected(t *testing.T) {
+	t.Parallel()
+	a := &blockableAuth{}
+	limits := testLimits
+	limits.blockCheck = 20 * time.Millisecond
+	url, _ := wsTestServer(t, newHandler(&resolver.Resolver{}, a, nil, true, nil, limits))
+	conn := wsDial(t, url, map[string]any{})
+	wsAck(t, conn)
+
+	a.block.Store(true)
+	require.Equal(t, coderws.StatusNormalClosure, wsCloseStatus(t, conn, 5*time.Second))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	refused := wsDial(t, url, map[string]any{})
+	var closed coderws.CloseError
+	for {
+		if _, _, err := refused.Read(ctx); err != nil {
+			require.ErrorAs(t, err, &closed)
+			break
+		}
+	}
+	require.Equal(t, coderws.StatusCode(wsCloseUnauthorized), closed.Code)
+	require.Equal(t, "ACCOUNT_BLOCKED", closed.Reason)
+}

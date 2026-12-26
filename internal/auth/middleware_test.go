@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/uxname/liteend-go/internal/db/sqlc"
@@ -106,4 +108,41 @@ func TestRequireAuth_PassesAuthenticatedUserDownstream(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.NotNil(t, seen, "the guarded handler must see the user in its context")
 	require.Equal(t, int32(42), seen.ID)
+}
+
+func blockedProfile() sqlc.Profile {
+	return sqlc.Profile{ID: 7, OidcSub: "bad", BlockedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true}}
+}
+
+// A blocked person is refused as blocked, never as anonymous and never swapped
+// for another identity.
+func TestBlockedUser_IsRefusedOnEveryPath(t *testing.T) {
+	t.Parallel()
+	m := newMockMiddleware(fakeProfiles{
+		mockUser: sqlc.Profile{ID: 42},
+		bySub:    map[string]sqlc.Profile{"bad": blockedProfile()},
+	})
+
+	user, _, err := m.AuthenticateCreds(context.Background(), "", "bad")
+	require.ErrorIs(t, err, ErrBlocked)
+	require.Nil(t, user)
+
+	request := func() *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r.Header.Set("x-mock-sub", "bad")
+		return r
+	}
+
+	rec := httptest.NewRecorder()
+	m.RequireAuth(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("a blocked user reached the handler")
+	})).ServeHTTP(rec, request())
+	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.Contains(t, rec.Body.String(), "Account is blocked")
+
+	var guard error
+	m.Optional(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, guard = Require(r.Context())
+	})).ServeHTTP(httptest.NewRecorder(), request())
+	require.ErrorIs(t, guard, ErrBlocked)
 }

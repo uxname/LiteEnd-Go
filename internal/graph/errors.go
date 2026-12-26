@@ -54,6 +54,9 @@ func newErrorPresenter(isProd bool) graphql.ErrorPresenterFunc {
 		case errors.Is(e, auth.ErrUnavailable):
 			gqlErr.Extensions["code"] = "SERVICE_UNAVAILABLE"
 			gqlErr.Extensions["statusCode"] = 503
+		case errors.Is(e, auth.ErrBlocked):
+			gqlErr.Extensions["code"] = "ACCOUNT_BLOCKED"
+			gqlErr.Extensions["statusCode"] = 403
 		case errors.Is(e, auth.ErrForbidden):
 			gqlErr.Extensions["code"] = "FORBIDDEN"
 			gqlErr.Extensions["statusCode"] = 403

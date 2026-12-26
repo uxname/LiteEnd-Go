@@ -554,6 +554,41 @@ func TestSubscription_ProfileUpdated(t *testing.T) {
 	}
 }
 
+// The operator blocks with one UPDATE and a DEL (.agents/OPERATIONS.md, "Blocking
+// a user"): the real column, query and cache must all carry it.
+func TestBlockedUser_IsRefusedUntilUnblocked(t *testing.T) {
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	ctx := context.Background()
+	database, err := db.New(ctx, cfg)
+	require.NoError(t, err)
+	defer database.Close()
+	rdb, err := appredis.New(ctx, cfg)
+	require.NoError(t, err)
+	defer func() { _ = rdb.Close() }()
+
+	const sub = "blocked-sub"
+	_, err = database.Queries.CreateProfile(ctx, sub)
+	require.NoError(t, err)
+	headers := map[string]string{"x-mock-sub": sub}
+	set := func(value string) {
+		_, err := database.Pool.Exec(ctx, "UPDATE profiles SET blocked_at = "+value+" WHERE oidc_sub = $1", sub)
+		require.NoError(t, err)
+		require.NoError(t, rdb.Delete(ctx, config.ProfileCacheKeyPrefix+sub))
+	}
+
+	set("now()")
+	// The second read is served from the cached copy, which must carry the block.
+	for range 2 {
+		errs := gqlErr(t, `{ me { id } }`, nil, headers)
+		require.Len(t, errs, 1)
+		require.Equal(t, "ACCOUNT_BLOCKED", errs[0]["extensions"].(map[string]any)["code"])
+	}
+
+	set("NULL")
+	require.NotNil(t, gql(t, `{ me { id } }`, nil, headers)["me"])
+}
+
 // Subscriptions share one Redis subscription per process. Opening a Redis
 // subscription per GraphQL subscription handed every client a dedicated Redis
 // connection on demand, enough to exhaust the Redis everyone depends on.
@@ -607,11 +642,16 @@ func TestSubscription_DoesNotOpenARedisConnectionPerSubscriber(t *testing.T) {
 
 // gqlErr is gql for the cases where the error IS the assertion: it returns the
 // GraphQL errors instead of failing on them.
-func gqlErr(t *testing.T, query string, vars map[string]any) []map[string]any {
+func gqlErr(t *testing.T, query string, vars map[string]any, headers ...map[string]string) []map[string]any {
 	t.Helper()
 	reqBody, _ := json.Marshal(map[string]any{"query": query, "variables": vars})
 	req, _ := http.NewRequest(http.MethodPost, server.URL+"/graphql", bytes.NewReader(reqBody))
 	req.Header.Set("Content-Type", "application/json")
+	for _, h := range headers {
+		for k, v := range h {
+			req.Header.Set(k, v)
+		}
+	}
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	defer resp.Body.Close()

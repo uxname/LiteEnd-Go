@@ -24,7 +24,7 @@ const createProfile = `-- name: CreateProfile :one
 INSERT INTO profiles (oidc_sub)
 VALUES ($1)
 ON CONFLICT (oidc_sub) DO UPDATE SET oidc_sub = EXCLUDED.oidc_sub
-RETURNING id, created_at, updated_at, oidc_sub, roles, avatar_url, display_name, bio
+RETURNING id, created_at, updated_at, oidc_sub, roles, avatar_url, display_name, bio, blocked_at
 `
 
 // An upsert, so that two replicas racing to create a first-time user both get
@@ -44,12 +44,13 @@ func (q *Queries) CreateProfile(ctx context.Context, oidcSub string) (Profile, e
 		&i.AvatarUrl,
 		&i.DisplayName,
 		&i.Bio,
+		&i.BlockedAt,
 	)
 	return i, err
 }
 
 const getProfileByOIDCSub = `-- name: GetProfileByOIDCSub :one
-SELECT id, created_at, updated_at, oidc_sub, roles, avatar_url, display_name, bio FROM profiles WHERE oidc_sub = $1
+SELECT id, created_at, updated_at, oidc_sub, roles, avatar_url, display_name, bio, blocked_at FROM profiles WHERE oidc_sub = $1
 `
 
 func (q *Queries) GetProfileByOIDCSub(ctx context.Context, oidcSub string) (Profile, error) {
@@ -64,6 +65,7 @@ func (q *Queries) GetProfileByOIDCSub(ctx context.Context, oidcSub string) (Prof
 		&i.AvatarUrl,
 		&i.DisplayName,
 		&i.Bio,
+		&i.BlockedAt,
 	)
 	return i, err
 }
@@ -81,7 +83,7 @@ SET
                         WHEN $3::text ~ '^[ \t\n\v\f\r]*$' THEN NULL
                         ELSE $3::text END
 WHERE id = $4
-RETURNING id, created_at, updated_at, oidc_sub, roles, avatar_url, display_name, bio
+RETURNING id, created_at, updated_at, oidc_sub, roles, avatar_url, display_name, bio, blocked_at
 `
 
 type UpdateProfileParams struct {
@@ -114,6 +116,7 @@ func (q *Queries) UpdateProfile(ctx context.Context, arg UpdateProfileParams) (P
 		&i.AvatarUrl,
 		&i.DisplayName,
 		&i.Bio,
+		&i.BlockedAt,
 	)
 	return i, err
 }

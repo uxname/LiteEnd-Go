@@ -62,6 +62,7 @@ type Profile struct {
 	AvatarUrl   *string
 	DisplayName *string
 	Bio         *string
+	BlockedAt   pgtype.Timestamptz
 }
 
 type Upload struct {

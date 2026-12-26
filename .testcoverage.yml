@@ -27,7 +27,7 @@ exclude:
     - ^cmd/
 
 threshold:
-  total: 87
+  total: 88
 
 # Floors sit 1-3 points under the real numbers of the calibration run (total
 # 86.8%, 2026-11-01, Go 1.27.3; measured again on Go 1.27.5, 2026-12-21: the same 1085 of 1250; 2026-12-26 after the audit fixes: 89%). Recalibrated, not lowered: Go 1.27.3 counts a
@@ -43,7 +43,7 @@ override:
   - path: ^internal/graph/resolver$
     threshold: 97
   - path: ^internal/graph$
-    threshold: 95
+    threshold: 96
   - path: ^internal/middleware$
     threshold: 95
   - path: ^internal/config$
@@ -57,13 +57,13 @@ override:
   - path: ^internal/queue$
     threshold: 87
   - path: ^internal/auth$
-    threshold: 91
+    threshold: 92
   - path: ^internal/upload$
     threshold: 85
   - path: ^internal/devtools$
     threshold: 83
   - path: ^internal/db$
-    threshold: 69
+    threshold: 71
   - path: ^internal/profile$
     threshold: 81
   - path: ^internal/httperr$

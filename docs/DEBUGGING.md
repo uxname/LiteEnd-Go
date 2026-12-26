@@ -91,6 +91,7 @@ docker compose logs --no-log-prefix app | jq -c 'select(.msg=="http_request")' |
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | GraphQL `code: UNAUTHENTICATED` (401) | No/invalid token; mock off | In dev set `OIDC_MOCK_ENABLED=true` (non-prod) and send `x-mock-sub`, or pass a valid `Authorization: Bearer …`. Check `OIDC_ISSUER/AUDIENCE/JWKS_URI`. |
+| `403` from `/upload`, or GraphQL `code: ACCOUNT_BLOCKED` | The operator blocked this account | `blocked user refused` names the `user_id`; unblock: [.agents/OPERATIONS.md](../.agents/OPERATIONS.md), "Blocking a user" |
 | `503` from `/upload`, or GraphQL `code: SERVICE_UNAVAILABLE`, for a signed-in user | The token could not be checked: the identity server or Postgres is down. The user need not sign in again | Look for `jwks refresh failed` (check `OIDC_JWKS_URI`) or `find-or-create profile failed` / `db_query_failed`. On `/upload` with `reason: "Too many uploads in progress"` it is load instead: this copy already holds `config.UploadMaxConcurrent` uploads. |
 | GraphQL `code: FORBIDDEN` (403) | Authenticated but lacks role | Roles live on the DB profile, **not** the token (`auth.RequireRole`). Grant the role in the DB (pgweb `:5100`). |
 | GraphQL `code: INTERNAL_SERVER_ERROR` (500) | Unhandled domain error / panic | Find the `request_id`; the `graphql_error` line has the **unmasked** message even in production, and `graphql_panic` (resolver) or `panic_recovered` (HTTP handler) has the stack. |

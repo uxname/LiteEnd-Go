@@ -41,6 +41,9 @@ const wsCloseUnauthorized = 4403
 // 6455 registry's "try again later"): graphql-ws clients reconnect after it.
 const wsCloseTryAgain = 1013
 
+// wsReasonBlocked is the close reason of a socket refused for a blocked account.
+const wsReasonBlocked = "ACCOUNT_BLOCKED"
+
 var errUnauthorizedSocket = errors.New("unauthorized")
 
 // credsAuthenticator is the slice of auth.Middleware the WebSocket init needs.
@@ -54,6 +57,7 @@ type wsLimits struct {
 	initTimeout time.Duration // connection_init must arrive within this
 	pingPong    time.Duration // idle sockets that stop answering pings are closed
 	tokenGrace  time.Duration // how long a socket may outlive its bearer token
+	blockCheck  time.Duration // how often a socket's user is checked for a block; 0: never
 }
 
 // opLimiter charges one event to a rate budget (redis.Limiter).
@@ -96,6 +100,7 @@ func NewHandler(
 		initTimeout: config.WSInitTimeout,
 		pingPong:    config.WSPingPongInterval,
 		tokenGrace:  config.OIDCClockSkew,
+		blockCheck:  config.WSBlockCheckInterval,
 	})
 }
 
@@ -142,34 +147,7 @@ func newHandler(
 		PingPongInterval:      limits.pingPong,
 		PayloadReadLimit:      &readLimit,
 		Implementation:        transport.CoderWebsocketImplementation{AcceptOptions: accept},
-		InitFunc: func(ctx context.Context, initPayload transport.InitPayload) (context.Context, *transport.InitPayload, error) {
-			bearer := auth.StripBearer(initPayload.Authorization())
-			mockSub := initPayload.GetString("x-mock-sub")
-			user, expiresAt, err := mw.AuthenticateCreds(ctx, bearer, mockSub)
-			if errors.Is(err, auth.ErrUnavailable) {
-				ctx = transport.WithWebsocketCloseCode(ctx, wsCloseTryAgain)
-				return transport.AppendCloseReason(ctx, err.Error()), nil, err
-			}
-			if err != nil {
-				// Every operation over a socket needs a user (the one subscription
-				// requires auth; anonymous queries have HTTP), so an anonymous
-				// socket is only ever a held resource. Refuse it at init.
-				ctx = transport.WithWebsocketCloseCode(ctx, wsCloseUnauthorized)
-				return transport.AppendCloseReason(ctx, "unauthorized"), nil, errUnauthorizedSocket
-			}
-			ctx = context.WithValue(auth.WithUser(ctx, user), wsConnKey{}, true)
-			ctx = context.WithValue(ctx, wsCredsKey{}, wsCreds{bearer: bearer, mockSub: mockSub})
-			ctx = context.WithValue(ctx, subscriptionSlotsKey{}, make(chan struct{}, config.WSMaxSubscriptionsPerConn))
-			if !expiresAt.IsZero() {
-				// The socket must not outlive the token that opened it: gqlgen
-				// closes the connection when this context ends.
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithDeadline(ctx, expiresAt.Add(limits.tokenGrace))
-				ctx = context.WithValue(ctx, connCancelKey{}, cancel)
-				ctx = transport.AppendCloseReason(ctx, "token expired")
-			}
-			return ctx, &initPayload, nil
-		},
+		InitFunc:              initSocket(mw, limits),
 		CloseFunc: func(ctx context.Context, _ int) {
 			if cancel, ok := ctx.Value(connCancelKey{}).(context.CancelFunc); ok {
 				cancel()
@@ -231,6 +209,47 @@ func newHandler(
 		req.Body = oversizeStatus{ReadCloser: req.Body, w: w}
 		srv.ServeHTTP(w, req)
 	})
+}
+
+// initSocket authenticates connection_init and bounds how long the socket lives.
+func initSocket(mw credsAuthenticator, limits wsLimits) transport.WebsocketInitFunc {
+	return func(ctx context.Context, initPayload transport.InitPayload) (context.Context, *transport.InitPayload, error) {
+		bearer := auth.StripBearer(initPayload.Authorization())
+		mockSub := initPayload.GetString("x-mock-sub")
+		user, expiresAt, err := mw.AuthenticateCreds(ctx, bearer, mockSub)
+		if errors.Is(err, auth.ErrUnavailable) {
+			ctx = transport.WithWebsocketCloseCode(ctx, wsCloseTryAgain)
+			return transport.AppendCloseReason(ctx, err.Error()), nil, err
+		}
+		if errors.Is(err, auth.ErrBlocked) {
+			ctx = transport.WithWebsocketCloseCode(ctx, wsCloseUnauthorized)
+			return transport.AppendCloseReason(ctx, wsReasonBlocked), nil, err
+		}
+		if err != nil {
+			// Every operation over a socket needs a user (the one subscription
+			// requires auth; anonymous queries have HTTP), so an anonymous
+			// socket is only ever a held resource. Refuse it at init.
+			ctx = transport.WithWebsocketCloseCode(ctx, wsCloseUnauthorized)
+			return transport.AppendCloseReason(ctx, "unauthorized"), nil, errUnauthorizedSocket
+		}
+		ctx = context.WithValue(auth.WithUser(ctx, user), wsConnKey{}, true)
+		ctx = context.WithValue(ctx, wsCredsKey{}, wsCreds{bearer: bearer, mockSub: mockSub})
+		ctx = context.WithValue(ctx, subscriptionSlotsKey{}, make(chan struct{}, config.WSMaxSubscriptionsPerConn))
+		// gqlgen closes the connection, subscriptions included, when this
+		// context ends: with the token that opened it, or on a block.
+		var cancel context.CancelFunc
+		if expiresAt.IsZero() {
+			ctx, cancel = context.WithCancel(ctx)
+		} else {
+			ctx, cancel = context.WithDeadline(ctx, expiresAt.Add(limits.tokenGrace))
+		}
+		ctx = context.WithValue(ctx, connCancelKey{}, cancel)
+		ctx = transport.AppendCloseReason(ctx, "session ended: token expired or account blocked")
+		if limits.blockCheck > 0 {
+			go closeWhenBlocked(ctx, cancel, mw, limits.blockCheck)
+		}
+		return ctx, &initPayload, nil
+	}
 }
 
 // oversizeStatus answers 413 as soon as the server's body limit cuts the request
@@ -358,6 +377,31 @@ func refreshWebsocketUser(mw credsAuthenticator, present graphql.ErrorPresenterF
 			return refuse(present(ctx, err))
 		}
 		return next(auth.WithUser(ctx, user))
+	}
+}
+
+// closeWhenBlocked ends a socket once its user is blocked: a subscription runs no
+// further operation that would notice. Any other failure is left alone: the token
+// deadline covers expiry, and an outage must not drop every socket.
+func closeWhenBlocked(ctx context.Context, cancel context.CancelFunc, mw credsAuthenticator, every time.Duration) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			_ = recoverPanic(ctx, rec)
+		}
+	}()
+	creds, _ := ctx.Value(wsCredsKey{}).(wsCreds)
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if _, _, err := mw.AuthenticateCreds(ctx, creds.bearer, creds.mockSub); errors.Is(err, auth.ErrBlocked) {
+				cancel()
+				return
+			}
+		}
 	}
 }
 

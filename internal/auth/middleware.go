@@ -51,13 +51,13 @@ func NewMiddleware(v *Verifier, p Profiles, mockEnabled bool) *Middleware {
 func (m *Middleware) Optional(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Optional never rejects (enforcement is left to resolver guards), but the
-		// guards must tell an outage from a missing login.
-		user, _, unavailable := m.resolve(r.Context(), bearerToken(r), r.Header.Get("x-mock-sub"))
+		// guards must tell an outage or a block from a missing login.
+		user, _, err := m.resolve(r.Context(), bearerToken(r), r.Header.Get("x-mock-sub"))
 		switch {
+		case err != nil:
+			r = r.WithContext(context.WithValue(r.Context(), refusalKey{}, err))
 		case user != nil:
 			r = r.WithContext(userContext(r.Context(), user))
-		case unavailable:
-			r = r.WithContext(context.WithValue(r.Context(), uncheckedKey{}, true))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -67,8 +67,12 @@ func (m *Middleware) Optional(next http.Handler) http.Handler {
 // e.g. POST /upload).
 func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, _, unavailable := m.resolve(r.Context(), bearerToken(r), r.Header.Get("x-mock-sub"))
-		if unavailable {
+		user, _, err := m.resolve(r.Context(), bearerToken(r), r.Header.Get("x-mock-sub"))
+		if errors.Is(err, ErrBlocked) {
+			httperr.Write(w, http.StatusForbidden, "Account is blocked")
+			return
+		}
+		if err != nil {
 			// The token may well be valid — the OIDC provider or the database we need
 			// to check it is down. 503 (not 401) tells the client to retry rather
 			// than re-authenticate.
@@ -84,27 +88,39 @@ func (m *Middleware) RequireAuth(next http.Handler) http.Handler {
 }
 
 // AuthenticateCreds resolves a user from raw credentials; the error is
-// ErrUnauthenticated, or ErrUnavailable when they could not be checked. Shared by
+// ErrUnauthenticated, ErrBlocked, or ErrUnavailable when they could not be checked. Shared by
 // the HTTP middleware (headers) and the WebSocket init func (connection payload),
 // so subscriptions authenticate exactly like queries/mutations. expiresAt is the
 // bearer token's expiry (zero for a mock identity), so a WebSocket can end with
 // its token.
 func (m *Middleware) AuthenticateCreds(ctx context.Context, bearer, mockSub string) (user *sqlc.Profile, expiresAt time.Time, err error) {
-	user, expiresAt, unavailable := m.resolve(ctx, bearer, mockSub)
-	switch {
-	case user != nil:
-		return user, expiresAt, nil
-	case unavailable:
-		return nil, time.Time{}, ErrUnavailable
-	default:
-		return nil, time.Time{}, ErrUnauthenticated
+	user, expiresAt, err = m.resolve(ctx, bearer, mockSub)
+	if err == nil && user == nil {
+		err = ErrUnauthenticated
 	}
+	return user, expiresAt, err
 }
 
-// resolve authenticates raw credentials and reports whether failure was due to
+// resolve is the one place credentials become a user, so a block holds on every
+// authenticated path. No user and no error is an anonymous caller.
+func (m *Middleware) resolve(ctx context.Context, bearer, mockSub string) (*sqlc.Profile, time.Time, error) {
+	user, expiresAt, unavailable := m.identify(ctx, bearer, mockSub)
+	switch {
+	case unavailable:
+		return nil, time.Time{}, ErrUnavailable
+	case user != nil && user.BlockedAt.Valid:
+		logger.From(ctx).Warn("blocked user refused", "user_id", user.ID)
+		return nil, time.Time{}, ErrBlocked
+	}
+	return user, expiresAt, nil
+}
+
+// identify authenticates raw credentials and reports whether failure was due to
 // the OIDC provider or the database being down (vs. a missing/invalid token), so
 // callers can return 503 instead of a misleading 401.
-func (m *Middleware) resolve(ctx context.Context, bearer, mockSub string) (user *sqlc.Profile, expiresAt time.Time, unavailable bool) {
+func (m *Middleware) identify(
+	ctx context.Context, bearer, mockSub string,
+) (user *sqlc.Profile, expiresAt time.Time, unavailable bool) {
 	if m.mockEnabled {
 		if mockSub != "" {
 			if p, err := m.profiles.FindBySub(ctx, mockSub); err == nil && p != nil {

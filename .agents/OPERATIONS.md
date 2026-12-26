@@ -191,6 +191,10 @@ are the one `TRUSTED_PROXY_HOPS` resolves; IPv6 ones are bucketed by /64.
 | Uploads | `UploadFilesPerHour` per user; `UploadMaxConcurrent` at once per copy (503 beyond) and `UploadMaxConcurrentPerUser` of them per user (429), because a file is held in memory until it is stored | `upload.Handler` |
 | Dev pages | `DevPagesRateLimit` per minute per address | `app.devGate` |
 
+A request's query gives up after `config.DBQueryTimeout`, so a frozen Postgres
+answers `SERVICE_UNAVAILABLE` or an error instead of hanging; migrations are not
+bounded by it.
+
 Profile events use **one** Redis subscription per process (`PSUBSCRIBE
 profile:updated:*`), fanned out in-process — a client cannot open Redis
 connections by subscribing. An event a slow subscriber has not read yet is replaced by
@@ -221,18 +225,33 @@ every role write, as `profile.Service.Update` already does for profile edits.
 
 ## Blocking a user
 
-The app has no block of its own: it accepts every valid token until it expires.
+A blocked person is refused with `ACCOUNT_BLOCKED` (403) in GraphQL, 403 on
+`/upload`, and close `4403 ACCOUNT_BLOCKED` on a new WebSocket. No API sets the
+block; like a role, it is set in the database, and the cached copy is dropped:
 
-1. Suspend the account at the identity server, so no new token is issued.
-2. A token already issued keeps working until it expires. Look up the access-token
-   lifetime there and keep it short (an hour or less); an open WebSocket ends with its
-   token.
-3. Taking roles away ([above](#changing-a-role)) stops admin operations at once, but not
-   what every signed-in user may do. Deleting the profile row does not help: the next
-   request creates it again.
-4. If waiting is not acceptable, refuse the caller's address at the reverse proxy. To
-   find it: take the `request_id` of a line with their `user_id`; the `http_request` line
-   with the same id has the address in `remote`.
+```bash
+# Environment as in "Changing a role". Unblock: SET blocked_at = NULL, same DEL.
+PGPASSWORD="$DATABASE_PASSWORD" psql -h "$DATABASE_HOST" -p "$DATABASE_PORT" \
+  -U "$DATABASE_USER" -d "$DATABASE_NAME" \
+  -c "UPDATE profiles SET blocked_at = now() WHERE oidc_sub = '<sub>';"
+REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" DEL 'profile:sub:<sub>'
+```
+
+Without `psql` or `redis-cli` on the machine, run them inside the compose
+containers: `docker compose exec db psql -U <user> -d <database> -c "..."` and
+`docker compose exec redis redis-cli -a <redis-password> DEL 'profile:sub:<sub>'`.
+
+Repeat the `DEL` after a second, for the same reason as with a role. To find
+`<sub>` from a `user_id` in the logs: `SELECT oidc_sub FROM profiles WHERE id = <id>;`
+
+What the block does not reach:
+
+- An open WebSocket is closed within `config.WSBlockCheckInterval`, not at once.
+- A file link signed earlier works until it expires (`FILE_LINK_TTL_MINUTES`); in
+  `public` mode links never expire, so delete the files.
+- Jobs already queued still run.
+- The person can still sign in at the identity server and can create a new account
+  there. Suspend it there as well.
 
 ## Personal data, and deleting a person
 
@@ -251,7 +270,8 @@ becomes `NULL` when the profile goes, and with it the only link from the person 
 their files.
 
 1. Suspend the account at the identity server and wait until its tokens have expired;
-   otherwise the next request creates the profile again.
+   otherwise the next request creates the profile again. Blocking is not enough:
+   the block is deleted with the profile.
 2. List the files and delete them from the bucket with your storage's own tool:
    `SELECT filepath FROM uploads WHERE uploader_profile_id = <id>;`
 3. `DELETE FROM uploads WHERE uploader_profile_id = <id>;`

@@ -50,6 +50,9 @@ const (
 	// WSPingPongInterval is how often the server pings a graphql-transport-ws
 	// socket; one that misses a pong for twice this long is closed.
 	WSPingPongInterval = 25 * time.Second
+	// WSBlockCheckInterval is how often an open socket checks that its user has
+	// not been blocked since connection_init.
+	WSBlockCheckInterval = 30 * time.Second
 	// WSMaxSubscriptionsPerConn caps the live subscriptions of one WebSocket.
 	WSMaxSubscriptionsPerConn = 10
 	// WSPayloadReadLimit caps a single WebSocket frame, matching the query cap.
@@ -122,6 +125,10 @@ const (
 	// or runaway query cannot hold a pooled connection indefinitely and exhaust
 	// the pool (cascading failure protection).
 	DBStatementTimeout = 30 * time.Second
+	// DBQueryTimeout bounds one query on the application's side, waiting for a
+	// connection included. DBStatementTimeout is enforced by the server, so a
+	// frozen one enforces nothing.
+	DBQueryTimeout = 10 * time.Second
 	// DBMaxConnLifetime recycles connections periodically so the pool recovers
 	// from stale server-side state and rebalances across replicas.
 	DBMaxConnLifetime = time.Hour

@@ -73,7 +73,7 @@ func New(ctx context.Context, cfg *config.Config) (*DB, error) {
 		return nil, fmt.Errorf("ping db: %w", err)
 	}
 
-	return &DB{Pool: pool, Queries: sqlc.New(pool)}, nil
+	return &DB{Pool: pool, Queries: sqlc.New(boundedDB{db: pool, timeout: config.DBQueryTimeout})}, nil
 }
 
 // Close releases all pooled connections.
