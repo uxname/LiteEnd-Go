@@ -367,9 +367,13 @@ func TestWebsocket_SubscriptionsCappedPerConnection(t *testing.T) {
 	require.Contains(t, refusal(5*time.Second), "TOO_MANY_SUBSCRIPTIONS")
 
 	require.NoError(t, wsjson.Write(ctx, conn, wsFrame{ID: "0", Type: "complete"}))
-	time.Sleep(100 * time.Millisecond) // the server ends the subscription on its own goroutine
-	subscribe("again")
-	require.Empty(t, refusal(300*time.Millisecond))
+	// The server frees the slot on the subscription's own goroutine, so retry: a
+	// fixed pause was too short on a loaded machine. A refused attempt takes no
+	// slot, and an accepted one stays silent.
+	require.Eventually(t, func() bool {
+		subscribe("again-" + strconv.FormatInt(time.Now().UnixNano(), 10))
+		return refusal(300*time.Millisecond) == ""
+	}, 4*time.Second, 50*time.Millisecond)
 }
 
 // A subscription only makes sense on a socket, which carries the cap; over plain
