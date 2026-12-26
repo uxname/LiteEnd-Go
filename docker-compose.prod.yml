@@ -17,6 +17,10 @@
 # (same tag). With a build: fallback, a failed pull would silently ship a local
 # rebuild under the pushed artifact's tag.
 
+# Project name: without it Compose takes the folder name, and every checkout named
+# "backend" shares containers and volumes. -p and COMPOSE_PROJECT_NAME still override it.
+name: liteend
+
 services:
   app:
     image: "${IMAGE_REGISTRY:-}liteend:${IMAGE_TAG:-latest}"

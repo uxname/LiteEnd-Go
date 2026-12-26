@@ -1,3 +1,7 @@
+# Project name: without it Compose takes the folder name, and every checkout named
+# "backend" shares containers and volumes. -p and COMPOSE_PROJECT_NAME still override it.
+name: liteend
+
 x-common-logging: &common-logging
   driver: "json-file"
   options:
