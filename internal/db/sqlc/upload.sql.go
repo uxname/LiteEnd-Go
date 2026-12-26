@@ -54,6 +54,21 @@ func (q *Queries) CreateUpload(ctx context.Context, arg CreateUploadParams) (Upl
 	return i, err
 }
 
+const deleteUpload = `-- name: DeleteUpload :exec
+DELETE FROM uploads WHERE filepath = $1 AND uploader_profile_id = $2
+`
+
+type DeleteUploadParams struct {
+	Filepath          string
+	UploaderProfileID *int32
+}
+
+// The owner is part of the condition, so no caller can drop another user's row.
+func (q *Queries) DeleteUpload(ctx context.Context, arg DeleteUploadParams) error {
+	_, err := q.db.Exec(ctx, deleteUpload, arg.Filepath, arg.UploaderProfileID)
+	return err
+}
+
 const getUploadByFilepath = `-- name: GetUploadByFilepath :one
 SELECT id, created_at, updated_at, filepath, original_filename, extension, size, mimetype, uploader_ip, uploader_profile_id FROM uploads WHERE filepath = $1
 `

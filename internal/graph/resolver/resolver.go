@@ -22,7 +22,7 @@ var startTime = time.Now() //nolint:gochecknoglobals // process start for uptime
 
 // ProfileService is the profile domain behaviour the resolvers depend on.
 type ProfileService interface {
-	Update(ctx context.Context, id int32, sub string, in profile.UpdateParams) (sqlc.Profile, error)
+	Update(ctx context.Context, id int32, sub string, in profile.UpdateParams) (sqlc.Profile, *string, error)
 	Count(ctx context.Context) (int64, error)
 }
 
@@ -56,6 +56,8 @@ type FileLinks interface {
 	PermanentLink(key string) string
 	// OwnedBy reports whether the object under key was uploaded by this profile.
 	OwnedBy(ctx context.Context, key string, profileID int32) (bool, error)
+	// DeleteOwned removes the file for good, only if this profile uploaded it.
+	DeleteOwned(ctx context.Context, key string, profileID int32) error
 }
 
 // Enqueuer adds jobs to the background queue (wired in the queue phase).

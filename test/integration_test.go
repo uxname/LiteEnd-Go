@@ -460,6 +460,42 @@ func TestFilesArePrivate_AvatarIsReSignedOnEveryRead(t *testing.T) {
 	require.Equal(t, http.StatusOK, dl.StatusCode, "the link served with the profile opens the file")
 }
 
+// removeAvatar against real Postgres and Garage: the column, the uploads row and
+// the object all go, and the old link stops opening.
+func TestRemoveAvatar_DeletesTheUploadedFile(t *testing.T) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	part, _ := createImagePart(w, "file", "avatar.png")
+	_, _ = part.Write([]byte("\x89PNG\r\n\x1a\nfakepngdata"))
+	_ = w.Close()
+	req, _ := http.NewRequest(http.MethodPost, server.URL+"/upload", &buf)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	var saved []map[string]string
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&saved))
+	require.Len(t, saved, 1)
+	status := func() int {
+		dl, err := http.Get(saved[0]["path"])
+		require.NoError(t, err)
+		defer dl.Body.Close()
+		return dl.StatusCode
+	}
+
+	set := `mutation($i:ProfileUpdateInput!){updateProfile(input:$i){avatarUrl}}`
+	gql(t, set, map[string]any{"i": map[string]any{"avatarUrl": saved[0]["path"]}}, nil)
+	gql(t, set, map[string]any{"i": map[string]any{"avatarUrl": saved[0]["path"]}}, nil)
+	require.Equal(t, http.StatusOK, status(), "saving the same file again keeps it")
+
+	data := gql(t, `mutation{removeAvatar{avatarUrl}}`, nil, nil)
+	require.Nil(t, data["removeAvatar"].(map[string]any)["avatarUrl"])
+	require.Equal(t, http.StatusNotFound, status(), "the object is gone")
+
+	errs := gqlErr(t, set, map[string]any{"i": map[string]any{"avatarUrl": saved[0]["path"]}})
+	require.NotEmpty(t, errs, "the uploads row is gone, so the file is nobody's")
+}
+
 func TestUpload_RejectsNonImage(t *testing.T) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)

@@ -52,12 +52,13 @@ func (f *fakeQuerier) CreateProfile(_ context.Context, sub string) (sqlc.Profile
 	return p, nil
 }
 
-func (f *fakeQuerier) UpdateProfile(_ context.Context, arg sqlc.UpdateProfileParams) (sqlc.Profile, error) {
+func (f *fakeQuerier) UpdateProfile(_ context.Context, arg sqlc.UpdateProfileParams) (sqlc.UpdateProfileRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.updates++
 	for sub, p := range f.bySub {
 		if p.ID == arg.ID {
+			previous := p.AvatarUrl
 			if arg.DisplayName != nil {
 				p.DisplayName = arg.DisplayName
 			}
@@ -68,10 +69,10 @@ func (f *fakeQuerier) UpdateProfile(_ context.Context, arg sqlc.UpdateProfilePar
 				p.AvatarUrl = arg.AvatarUrl
 			}
 			f.bySub[sub] = p
-			return p, nil
+			return sqlc.UpdateProfileRow{Profile: p, PreviousAvatarUrl: previous}, nil
 		}
 	}
-	return sqlc.Profile{}, pgx.ErrNoRows
+	return sqlc.UpdateProfileRow{}, pgx.ErrNoRows
 }
 
 func (f *fakeQuerier) CountProfiles(_ context.Context) (int64, error) {
@@ -207,7 +208,7 @@ func TestUpdate_InvalidatesCache(t *testing.T) {
 	require.NoError(t, err)
 
 	name := "Bob"
-	updated, err := svc.Update(ctx, created.ID, "sub-3", UpdateParams{DisplayName: &name})
+	updated, _, err := svc.Update(ctx, created.ID, "sub-3", UpdateParams{DisplayName: &name})
 	require.NoError(t, err)
 	require.NotNil(t, updated.DisplayName)
 	require.Equal(t, "Bob", *updated.DisplayName)
@@ -228,7 +229,7 @@ func TestFindOrCreateMockUser_HasAdminRole(t *testing.T) {
 	require.Equal(t, MockSub, p.OidcSub)
 	require.Contains(t, p.Roles, sqlc.ProfileRoleADMIN)
 	require.Contains(t, p.Roles, sqlc.ProfileRoleUSER)
-	require.NotNil(t, p.AvatarUrl)
+	require.Nil(t, p.AvatarUrl) // nothing is forced: upload and removal work as for a real user
 }
 
 func TestCount(t *testing.T) {
@@ -265,7 +266,7 @@ func TestFindOrCreateBySub_SlowReadDoesNotOverwriteAnUpdate(t *testing.T) {
 	require.NoError(t, err)
 	name := "new"
 	q.hook = func() {
-		_, err := svc.Update(t.Context(), created.ID, "u", UpdateParams{DisplayName: &name})
+		_, _, err := svc.Update(t.Context(), created.ID, "u", UpdateParams{DisplayName: &name})
 		require.NoError(t, err)
 	}
 

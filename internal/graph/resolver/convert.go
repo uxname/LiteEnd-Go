@@ -7,6 +7,7 @@ import (
 
 	"github.com/uxname/liteend-go/internal/db/sqlc"
 	"github.com/uxname/liteend-go/internal/graph/model"
+	"github.com/uxname/liteend-go/internal/profile"
 )
 
 // toModelProfile converts a persistence Profile into the GraphQL model. The
@@ -86,4 +87,46 @@ func (r *Resolver) storedAvatar(ctx context.Context, profileID int32, link *stri
 	}
 	permanent := r.Files.PermanentLink(key)
 	return &permanent, nil
+}
+
+// saveProfile is the one write path of a user's own profile: update, delete the
+// avatar file it replaced, publish profileUpdated.
+func (r *Resolver) saveProfile(
+	ctx context.Context, user *sqlc.Profile, in profile.UpdateParams,
+) (*model.Profile, error) {
+	updated, previous, err := r.Profiles.Update(ctx, user.ID, user.OidcSub, in)
+	if err != nil {
+		return nil, err
+	}
+	r.deleteReplacedAvatar(ctx, user.ID, previous, updated.AvatarUrl)
+	if r.PubSub != nil {
+		if err := r.PubSub.Publish(ctx, updated); err != nil {
+			r.Log.Warn("publish profileUpdated failed", "error", err)
+		}
+	}
+	return r.toModelProfile(ctx, updated), nil
+}
+
+// deleteReplacedAvatar runs only after the database accepted the new value. A
+// failure is logged, never returned: the profile change has already happened.
+//
+// shortcut: a concurrent request of the same user that sets the old file back
+// between its ownership check and this delete is left with no avatar; reference
+// counting or a row lock across both is needed if that ever matters.
+func (r *Resolver) deleteReplacedAvatar(ctx context.Context, profileID int32, previous, current *string) {
+	if previous == nil || r.Files == nil {
+		return
+	}
+	key, ours := r.Files.KeyFromLink(*previous)
+	if !ours {
+		return
+	}
+	if current != nil {
+		if kept, ok := r.Files.KeyFromLink(*current); ok && kept == key {
+			return
+		}
+	}
+	if err := r.Files.DeleteOwned(ctx, key, profileID); err != nil {
+		r.Log.Warn("replaced avatar was not deleted", "key", key, "user_id", profileID, "error", err.Error())
+	}
 }

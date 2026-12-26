@@ -63,6 +63,9 @@ type Mutation {
   "Update the current user profile fields"
   updateProfile(input: ProfileUpdateInput!): Profile!
 
+  "Clear the current user's avatar and permanently delete the uploaded file behind it"
+  removeAvatar: Profile!
+
   "Adds a job to the test queue"
   addTestJob(message: String!): Boolean!
 

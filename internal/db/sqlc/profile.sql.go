@@ -71,19 +71,23 @@ func (q *Queries) GetProfileByOIDCSub(ctx context.Context, oidcSub string) (Prof
 }
 
 const updateProfile = `-- name: UpdateProfile :one
-UPDATE profiles
+WITH old AS (
+    SELECT id, avatar_url FROM profiles WHERE profiles.id = $4 FOR UPDATE
+)
+UPDATE profiles AS p
 SET
-    avatar_url   = CASE WHEN $1::text IS NULL THEN avatar_url
+    avatar_url   = CASE WHEN $1::text IS NULL THEN p.avatar_url
                         WHEN $1::text ~ '^[ \t\n\v\f\r]*$' THEN NULL
                         ELSE $1::text END,
-    display_name = CASE WHEN $2::text IS NULL THEN display_name
+    display_name = CASE WHEN $2::text IS NULL THEN p.display_name
                         WHEN $2::text ~ '^[ \t\n\v\f\r]*$' THEN NULL
                         ELSE $2::text END,
-    bio          = CASE WHEN $3::text IS NULL THEN bio
+    bio          = CASE WHEN $3::text IS NULL THEN p.bio
                         WHEN $3::text ~ '^[ \t\n\v\f\r]*$' THEN NULL
                         ELSE $3::text END
-WHERE id = $4
-RETURNING id, created_at, updated_at, oidc_sub, roles, avatar_url, display_name, bio, blocked_at
+FROM old
+WHERE p.id = old.id
+RETURNING p.id, p.created_at, p.updated_at, p.oidc_sub, p.roles, p.avatar_url, p.display_name, p.bio, p.blocked_at, old.avatar_url AS previous_avatar_url
 `
 
 type UpdateProfileParams struct {
@@ -93,30 +97,39 @@ type UpdateProfileParams struct {
 	ID          int32
 }
 
+type UpdateProfileRow struct {
+	Profile           Profile
+	PreviousAvatarUrl *string
+}
+
 // A field left out (NULL) keeps its value; a field sent empty or blank (only spaces,
 // tabs, line breaks) is cleared to NULL — "not set" — so every reader sees one value
 // for it, and the account page falls back to the name from the sign-in provider
 // instead of showing an empty one. Any other value is stored exactly as sent, not
 // trimmed. The blank set matches blankChars in internal/graph/resolver/validate.go.
 // A blank value stored before this rule stays until the person edits that field.
-func (q *Queries) UpdateProfile(ctx context.Context, arg UpdateProfileParams) (Profile, error) {
+// previous_avatar_url is what this very update replaced, so the caller can delete
+// that file. FOR UPDATE makes concurrent updates of one profile queue up: each
+// sees the value its predecessor committed, not the one both started from.
+func (q *Queries) UpdateProfile(ctx context.Context, arg UpdateProfileParams) (UpdateProfileRow, error) {
 	row := q.db.QueryRow(ctx, updateProfile,
 		arg.AvatarUrl,
 		arg.DisplayName,
 		arg.Bio,
 		arg.ID,
 	)
-	var i Profile
+	var i UpdateProfileRow
 	err := row.Scan(
-		&i.ID,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.OidcSub,
-		&i.Roles,
-		&i.AvatarUrl,
-		&i.DisplayName,
-		&i.Bio,
-		&i.BlockedAt,
+		&i.Profile.ID,
+		&i.Profile.CreatedAt,
+		&i.Profile.UpdatedAt,
+		&i.Profile.OidcSub,
+		&i.Profile.Roles,
+		&i.Profile.AvatarUrl,
+		&i.Profile.DisplayName,
+		&i.Profile.Bio,
+		&i.Profile.BlockedAt,
+		&i.PreviousAvatarUrl,
 	)
 	return i, err
 }

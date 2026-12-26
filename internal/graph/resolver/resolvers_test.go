@@ -24,13 +24,16 @@ import (
 
 type fakeProfiles struct {
 	updateFn func(ctx context.Context, id int32, sub string, in profile.UpdateParams) (sqlc.Profile, error)
+	// previous is the avatar the update reports as replaced.
+	previous *string
 	countFn  func(ctx context.Context) (int64, error)
 }
 
 func (f fakeProfiles) Update(
 	ctx context.Context, id int32, sub string, in profile.UpdateParams,
-) (sqlc.Profile, error) {
-	return f.updateFn(ctx, id, sub, in)
+) (sqlc.Profile, *string, error) {
+	p, err := f.updateFn(ctx, id, sub, in)
+	return p, f.previous, err
 }
 
 func (f fakeProfiles) Count(ctx context.Context) (int64, error) { return f.countFn(ctx) }
@@ -58,6 +61,16 @@ type fakeLinks struct {
 	// else's file.
 	owned    map[string]int32
 	ownerErr error
+	// deleted, when set, records DeleteOwned calls.
+	deleted   *[]string
+	deleteErr error
+}
+
+func (f fakeLinks) DeleteOwned(_ context.Context, key string, _ int32) error {
+	if f.deleted != nil {
+		*f.deleted = append(*f.deleted, key)
+	}
+	return f.deleteErr
 }
 
 const storagePrefix = "https://cdn.example.test/uploads"
@@ -683,4 +696,86 @@ func TestUpdateProfile_RejectsANullCharacter(t *testing.T) {
 		require.ErrorAs(t, err, &gqlErr)
 		require.Equal(t, "BAD_USER_INPUT", gqlErr.Extensions["code"])
 	}
+}
+
+// --- the replaced avatar file ---
+
+func TestReplacedAvatarIsDeleted(t *testing.T) {
+	t.Parallel()
+	const oldKey, newKey = "2026/01/02/03-04/old.png", "2026/01/02/03-04/new.png"
+	link := func(s string) *string { return &s }
+	oldLink, newLink := storagePrefix+"/"+oldKey, storagePrefix+"/"+newKey
+
+	cases := []struct {
+		name              string
+		previous, current *string
+		deleteErr         error
+		want              []string
+	}{
+		{name: "replaced", previous: link(oldLink), current: link(newLink), want: []string{oldKey}},
+		{name: "removed", previous: link(oldLink), want: []string{oldKey}},
+		{name: "replaced by an external URL", previous: link(oldLink), current: link("https://e.test/a.png"), want: []string{oldKey}},
+		{name: "same file saved again", previous: link(oldLink), current: link(oldLink)},
+		{name: "external previous", previous: link("https://e.test/a.png"), current: link(newLink)},
+		{name: "no previous", current: link(newLink)},
+		{name: "storage failure", previous: link(oldLink), deleteErr: errors.New("s3 down"), want: []string{oldKey}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var deleted []string
+			ps := &fakePubSub{}
+			r := &resolver.Resolver{
+				Profiles: fakeProfiles{
+					previous: tc.previous,
+					updateFn: func(_ context.Context, id int32, sub string, _ profile.UpdateParams) (sqlc.Profile, error) {
+						return sqlc.Profile{ID: id, OidcSub: sub, AvatarUrl: tc.current}, nil
+					},
+				},
+				PubSub: ps,
+				Files:  fakeLinks{deleted: &deleted, deleteErr: tc.deleteErr},
+				Log:    discardLog(),
+			}
+			_, err := r.Mutation().UpdateProfile(userCtx(), model.ProfileUpdateInput{})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, deleted)
+			require.Len(t, ps.published, 1)
+		})
+	}
+}
+
+func TestRemoveAvatar(t *testing.T) {
+	t.Parallel()
+	_, err := (&resolver.Resolver{Log: discardLog()}).Mutation().RemoveAvatar(context.Background())
+	require.ErrorIs(t, err, auth.ErrUnauthenticated)
+
+	var deleted []string
+	old := storagePrefix + "/2026/01/02/03-04/old.png"
+	profiles := fakeProfiles{
+		previous: &old,
+		updateFn: func(_ context.Context, id int32, sub string, in profile.UpdateParams) (sqlc.Profile, error) {
+			require.Equal(t, testUserID, id)
+			require.Equal(t, profile.UpdateParams{AvatarURL: new("")}, in)
+			return sqlc.Profile{ID: id, OidcSub: sub}, nil
+		},
+	}
+	ps := &fakePubSub{}
+	r := &resolver.Resolver{Profiles: profiles, PubSub: ps, Files: fakeLinks{deleted: &deleted}, Log: discardLog()}
+	out, err := r.Mutation().RemoveAvatar(userCtx())
+	require.NoError(t, err)
+	require.Nil(t, out.AvatarURL)
+	require.Len(t, deleted, 1)
+	require.Len(t, ps.published, 1)
+
+	// A failed database write must not cost the user their file.
+	deleted = nil
+	r.Profiles = fakeProfiles{
+		previous: &old,
+		updateFn: func(context.Context, int32, string, profile.UpdateParams) (sqlc.Profile, error) {
+			return sqlc.Profile{}, errors.New("db down")
+		},
+	}
+	_, err = r.Mutation().RemoveAvatar(userCtx())
+	require.Error(t, err)
+	require.Empty(t, deleted)
 }

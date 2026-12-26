@@ -50,6 +50,11 @@ func (u *storedUploads) GetUploadByFilepath(_ context.Context, filepath string) 
 	return row, nil
 }
 
+func (u *storedUploads) DeleteUpload(_ context.Context, arg sqlc.DeleteUploadParams) error {
+	delete(u.rows, arg.Filepath)
+	return nil
+}
+
 type fakeWriter struct {
 	storedUploads
 	count int
@@ -630,4 +635,29 @@ func TestProcessFile_FilenameIsStorableText(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "a\uFFFD.png", f.originalFilename)
+}
+
+func TestDeleteOwned(t *testing.T) {
+	t.Parallel()
+	s, store := newSvc(t)
+	writer, ok := s.q.(*fakeWriter)
+	require.True(t, ok)
+	const key = "2026/01/02/03-04/pic.png"
+	owner := testOwnerID
+	_, err := writer.CreateUpload(t.Context(), sqlc.CreateUploadParams{Filepath: key, UploaderProfileID: &owner})
+	require.NoError(t, err)
+
+	require.NoError(t, s.DeleteOwned(t.Context(), key, owner+1))
+	require.Empty(t, store.removed, "somebody else's file is never touched")
+
+	store.removeErr = errors.New("s3 down")
+	require.Error(t, s.DeleteOwned(t.Context(), key, owner))
+	require.Contains(t, writer.rows, key, "the row survives while the object does")
+
+	store.removeErr = nil
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.NoError(t, s.DeleteOwned(ctx, key, owner))
+	require.Equal(t, []string{key}, store.removed)
+	require.NotContains(t, writer.rows, key)
 }

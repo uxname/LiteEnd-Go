@@ -54,6 +54,7 @@ var allowedMimeTypes = map[string]string{ //nolint:gochecknoglobals // static mi
 type Writer interface {
 	CreateUpload(ctx context.Context, arg sqlc.CreateUploadParams) (sqlc.Upload, error)
 	GetUploadByFilepath(ctx context.Context, filepath string) (sqlc.Upload, error)
+	DeleteUpload(ctx context.Context, arg sqlc.DeleteUploadParams) error
 }
 
 // objectStore is the subset of the S3 client used to store uploaded objects.
@@ -222,6 +223,29 @@ func (s *Service) OwnedBy(ctx context.Context, key string, profileID int32) (boo
 		return false, fmt.Errorf("read upload %q: %w", key, err)
 	}
 	return up.UploaderProfileID != nil && *up.UploaderProfileID == profileID, nil
+}
+
+// DeleteOwned permanently removes a file this profile uploaded: the object, then
+// its row. Anything else — another user's key, an unknown one — is left alone and
+// is not an error. It outlives the request's cancellation.
+//
+// The object goes first: if the storage fails, the row stays and still records
+// that the person has this file (deleting a person lists files from uploads).
+func (s *Service) DeleteOwned(ctx context.Context, key string, profileID int32) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.FileUploadTimeout)
+	defer cancel()
+
+	owned, err := s.OwnedBy(ctx, key, profileID)
+	if err != nil || !owned {
+		return err
+	}
+	if err := s.store.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{}); err != nil {
+		return fmt.Errorf("remove object %q: %w", key, err)
+	}
+	if err := s.q.DeleteUpload(ctx, sqlc.DeleteUploadParams{Filepath: key, UploaderProfileID: &profileID}); err != nil {
+		return fmt.Errorf("delete upload row %q: %w", key, err)
+	}
+	return nil
 }
 
 // PermanentLink is the object's stable address: the public link prefix plus the

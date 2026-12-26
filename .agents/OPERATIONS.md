@@ -259,7 +259,7 @@ What the block does not reach:
 |---|---|---|
 | Postgres `profiles` | `oidc_sub`, display name, bio, avatar link | until deleted |
 | Postgres `uploads` | original filename, uploader's IP, owner | until deleted |
-| Object storage | the files, replaced avatars included | until deleted |
+| Object storage | the files | until deleted; a replaced or removed avatar is deleted at once ([ADR-0006](../docs/adr/0006-a-replaced-avatar-file-is-deleted.md)) |
 | Redis `profile:sub:<sub>` | a copy of the profile | 5 minutes |
 | Logs | IP addresses, `user_id` | as long as your log storage keeps them |
 | Identity server | email, name, credentials | see its own documentation |

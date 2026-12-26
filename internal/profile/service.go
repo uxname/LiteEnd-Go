@@ -25,14 +25,11 @@ var ErrProfileNotFound = errors.New("profile not found")
 // MockSub is the OIDC subject of the default development mock user.
 const MockSub = "mock-oidc-sub"
 
-// MockAvatar matches the avatar used by the TypeScript mock user.
-const MockAvatar = "https://i.pravatar.cc/300"
-
 // Querier is the subset of sqlc methods this service needs (eases testing).
 type Querier interface {
 	GetProfileByOIDCSub(ctx context.Context, oidcSub string) (sqlc.Profile, error)
 	CreateProfile(ctx context.Context, oidcSub string) (sqlc.Profile, error)
-	UpdateProfile(ctx context.Context, arg sqlc.UpdateProfileParams) (sqlc.Profile, error)
+	UpdateProfile(ctx context.Context, arg sqlc.UpdateProfileParams) (sqlc.UpdateProfileRow, error)
 	CountProfiles(ctx context.Context) (int64, error)
 }
 
@@ -113,7 +110,8 @@ func (s *Service) FindBySub(ctx context.Context, sub string) (*sqlc.Profile, err
 }
 
 // FindOrCreateMockUser returns the default mock admin user, creating it once.
-// It always normalises roles to [USER, ADMIN] and the mock avatar.
+// It always normalises roles to [USER, ADMIN]. The avatar is whatever is stored,
+// so upload and removal behave as they do for a real user.
 func (s *Service) FindOrCreateMockUser(ctx context.Context) (sqlc.Profile, error) {
 	p, err := s.q.GetProfileByOIDCSub(ctx, MockSub)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -125,10 +123,8 @@ func (s *Service) FindOrCreateMockUser(ctx context.Context) (sqlc.Profile, error
 		return sqlc.Profile{}, fmt.Errorf("get mock user: %w", err)
 	}
 	// Note: mock roles [USER, ADMIN] are applied at the auth layer (in-memory)
-	// so we don't need a dedicated roles-update query; ensure avatar/roles here.
+	// so we don't need a dedicated roles-update query; ensure the roles here.
 	p.Roles = []sqlc.ProfileRole{sqlc.ProfileRoleUSER, sqlc.ProfileRoleADMIN}
-	avatar := MockAvatar
-	p.AvatarUrl = &avatar
 	return p, nil
 }
 
@@ -140,24 +136,28 @@ type UpdateParams struct {
 }
 
 // Update applies a partial update by profile id, then invalidates the cache so
-// subsequent reads reflect the change (prevents stale-cache after update).
-func (s *Service) Update(ctx context.Context, id int32, sub string, in UpdateParams) (sqlc.Profile, error) {
+// subsequent reads reflect the change (prevents stale-cache after update). It also
+// returns the avatar value this update replaced (the current one if unchanged).
+func (s *Service) Update(
+	ctx context.Context, id int32, sub string, in UpdateParams,
+) (sqlc.Profile, *string, error) {
 	// A nil field keeps its value; an empty or blank one is stored as NULL, "not set" —
 	// the SQL does it (UpdateProfile in db/queries/profile.sql), so every caller gets it.
-	p, err := s.q.UpdateProfile(ctx, sqlc.UpdateProfileParams{
+	row, err := s.q.UpdateProfile(ctx, sqlc.UpdateProfileParams{
 		ID:          id,
 		AvatarUrl:   in.AvatarURL,
 		DisplayName: in.DisplayName,
 		Bio:         in.Bio,
 	})
 	if err != nil {
-		return sqlc.Profile{}, fmt.Errorf("update profile: %w", err)
+		return sqlc.Profile{}, nil, fmt.Errorf("update profile: %w", err)
 	}
+	p := row.Profile
 	// Refresh cache with the new value. The delete is not redundant with the set
 	// below: if that set fails, the old profile must not survive until the TTL.
 	s.invalidate(ctx, sub)
 	s.toCache(ctx, p, s.cache.SetString)
-	return p, nil
+	return p, row.PreviousAvatarUrl, nil
 }
 
 // Count returns the total number of profiles (used by the debug resolver).

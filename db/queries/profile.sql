@@ -19,19 +19,26 @@ RETURNING *;
 -- instead of showing an empty one. Any other value is stored exactly as sent, not
 -- trimmed. The blank set matches blankChars in internal/graph/resolver/validate.go.
 -- A blank value stored before this rule stays until the person edits that field.
-UPDATE profiles
+-- previous_avatar_url is what this very update replaced, so the caller can delete
+-- that file. FOR UPDATE makes concurrent updates of one profile queue up: each
+-- sees the value its predecessor committed, not the one both started from.
+WITH old AS (
+    SELECT id, avatar_url FROM profiles WHERE profiles.id = sqlc.arg('id') FOR UPDATE
+)
+UPDATE profiles AS p
 SET
-    avatar_url   = CASE WHEN sqlc.narg('avatar_url')::text IS NULL THEN avatar_url
+    avatar_url   = CASE WHEN sqlc.narg('avatar_url')::text IS NULL THEN p.avatar_url
                         WHEN sqlc.narg('avatar_url')::text ~ '^[ \t\n\v\f\r]*$' THEN NULL
                         ELSE sqlc.narg('avatar_url')::text END,
-    display_name = CASE WHEN sqlc.narg('display_name')::text IS NULL THEN display_name
+    display_name = CASE WHEN sqlc.narg('display_name')::text IS NULL THEN p.display_name
                         WHEN sqlc.narg('display_name')::text ~ '^[ \t\n\v\f\r]*$' THEN NULL
                         ELSE sqlc.narg('display_name')::text END,
-    bio          = CASE WHEN sqlc.narg('bio')::text IS NULL THEN bio
+    bio          = CASE WHEN sqlc.narg('bio')::text IS NULL THEN p.bio
                         WHEN sqlc.narg('bio')::text ~ '^[ \t\n\v\f\r]*$' THEN NULL
                         ELSE sqlc.narg('bio')::text END
-WHERE id = sqlc.arg('id')
-RETURNING *;
+FROM old
+WHERE p.id = old.id
+RETURNING sqlc.embed(p), old.avatar_url AS previous_avatar_url;
 
 -- name: CountProfiles :one
 SELECT count(*) FROM profiles;

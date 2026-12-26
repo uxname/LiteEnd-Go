@@ -36,20 +36,22 @@ func (r *mutationResolver) UpdateProfile(ctx context.Context, input model.Profil
 	if err != nil {
 		return nil, err
 	}
-	updated, err := r.Profiles.Update(ctx, user.ID, user.OidcSub, profile.UpdateParams{
+	return r.saveProfile(ctx, user, profile.UpdateParams{
 		AvatarURL:   avatar,
 		DisplayName: input.DisplayName,
 		Bio:         input.Bio,
 	})
+}
+
+// RemoveAvatar is the resolver for the removeAvatar field.
+func (r *mutationResolver) RemoveAvatar(ctx context.Context) (*model.Profile, error) {
+	user, err := auth.Require(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if r.PubSub != nil {
-		if err := r.PubSub.Publish(ctx, updated); err != nil {
-			r.Log.Warn("publish profileUpdated failed", "error", err)
-		}
-	}
-	return r.toModelProfile(ctx, updated), nil
+	// Blank is stored as NULL (UpdateProfile in db/queries/profile.sql).
+	blank := ""
+	return r.saveProfile(ctx, user, profile.UpdateParams{AvatarURL: &blank})
 }
 
 // AddTestJob is the resolver for the addTestJob field.
