@@ -23,7 +23,7 @@ name: liteend
 
 services:
   app:
-    image: "${IMAGE_REGISTRY:-}liteend:${IMAGE_TAG:-latest}"
+    image: "${IMAGE_REGISTRY:-}liteend:${IMAGE_TAG:?set IMAGE_TAG to an immutable tag such as v1.2.0, not latest}"
     restart: unless-stopped
     # The app writes nothing to disk and needs no Linux capability.
     read_only: true

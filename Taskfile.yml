@@ -157,7 +157,7 @@ tasks:
             exit 0
           fi
           for f in docker-compose.prod.yml docker-compose.yml; do
-            env CORS_ORIGIN=dummy DATABASE_HOST=dummy DATABASE_PASSWORD=dummy REDIS_HOST=dummy ADMIN_PASSWORD=dummy OIDC_ISSUER=dummy OIDC_AUDIENCE=dummy OIDC_JWKS_URI=dummy \
+            env IMAGE_TAG=dummy CORS_ORIGIN=dummy DATABASE_HOST=dummy DATABASE_PASSWORD=dummy REDIS_HOST=dummy ADMIN_PASSWORD=dummy OIDC_ISSUER=dummy OIDC_AUDIENCE=dummy OIDC_JWKS_URI=dummy \
               S3_ENDPOINT=dummy S3_ACCESS_KEY_ID=dummy S3_SECRET_ACCESS_KEY=dummy S3_PUBLIC_BASE_URL=dummy \
               docker compose -f "$f" config -q
           done
