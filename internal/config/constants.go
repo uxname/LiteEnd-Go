@@ -55,6 +55,9 @@ const (
 	WSBlockCheckInterval = 30 * time.Second
 	// WSMaxSubscriptionsPerConn caps the live subscriptions of one WebSocket.
 	WSMaxSubscriptionsPerConn = 10
+	// WSMaxConnsPerUser caps the open WebSockets of one user on one replica (a few
+	// browser tabs, with room to spare).
+	WSMaxConnsPerUser = 20
 	// WSPayloadReadLimit caps a single WebSocket frame, matching the query cap.
 	WSPayloadReadLimit = 128 << 10
 

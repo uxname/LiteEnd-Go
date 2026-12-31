@@ -144,6 +144,16 @@ func TestLoad_RequiresNonEmptyOIDCVars(t *testing.T) {
 	}
 }
 
+func TestLoad_ProductionRejectsWildcardCORSOrigin(t *testing.T) {
+	setRequiredEnv(t)
+	t.Setenv("NODE_ENV", "production")
+	t.Setenv("ADMIN_PASSWORD", "not-the-default")
+	t.Setenv("CORS_ORIGIN", "https://app.example.com, *")
+
+	_, err := Load()
+	require.ErrorContains(t, err, "CORS_ORIGIN")
+}
+
 func TestLoad_TrimsCORSOriginList(t *testing.T) {
 	setRequiredEnv(t)
 	// The natural way to write a list — with spaces after the commas, plus a

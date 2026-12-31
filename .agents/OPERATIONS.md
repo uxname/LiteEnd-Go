@@ -129,7 +129,7 @@ Four variables deserve special care:
   treats `*` as allow-all, while the WebSocket patterns are matched against
   `scheme://host` with `path.Match`, and `*` does not match the `/` in it. The result
   is every HTTP origin allowed and every browser WebSocket handshake refused with 403.
-  List origins explicitly instead.
+  List origins explicitly instead. Production refuses to boot when the list holds `*`.
 
 - **`DB_POOL_MAX`** (default 10) is the pool size of **one** copy: replicas x
   `DB_POOL_MAX` stays below the Postgres `max_connections` limit (default 100), with
@@ -186,7 +186,7 @@ are the one `TRUSTED_PROXY_HOPS` resolves; IPv6 ones are bucketed by /64.
 |---|---|---|
 | HTTP requests except the two probes, and every GraphQL operation sent over a WebSocket | `RateLimitMax` per `RateLimitWindow` per address (`rl:auth:<ip>` for /graphql and /upload) | `middleware.RateLimit`, `graph` `wsOperationCharge` |
 | GraphQL query | `GraphQLMaxQueryBytes`, `GraphQLMaxFields` (a fragment counts at every spread), `GraphQLParserTokenLimit`, `GraphQLComplexityLimit` — all but the last refused before validation or cache | `graph.NewHandler` |
-| WebSocket | authenticated `connection_init` within `WSInitTimeout`; ping every `WSPingPongInterval`; frames up to `WSPayloadReadLimit`; `WSMaxSubscriptionsPerConn` live subscriptions; closes when its bearer token expires | `graph.NewHandler` |
+| WebSocket | authenticated `connection_init` within `WSInitTimeout`; ping every `WSPingPongInterval`; frames up to `WSPayloadReadLimit`; `WSMaxSubscriptionsPerConn` live subscriptions; `WSMaxConnsPerUser` open sockets per user per replica (the next is closed with 1013); closes when its bearer token expires | `graph.NewHandler` |
 | `addTestJob` | `TestJobMessageMaxLen` characters; `TestJobsPerMinute` per user | resolver |
 | Uploads | `UploadFilesPerHour` per user; `UploadMaxConcurrent` at once per copy (503 beyond) and `UploadMaxConcurrentPerUser` of them per user (429), because a file is held in memory until it is stored | `upload.Handler` |
 | Dev pages | `DevPagesRateLimit` per minute per address | `app.devGate` |

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -239,6 +240,12 @@ func Load() (*Config, error) {
 	// allowlist there (fail-fast). In development an empty value is tolerated.
 	if cfg.IsProduction() && len(cfg.CORSOrigin) == 0 {
 		return nil, errors.New("CORS_ORIGIN must be set to an explicit origin allowlist in production")
+	}
+
+	// "*" is not an origin: with AllowCredentials it is as open as an empty list,
+	// and as a WebSocket pattern it matches every host.
+	if cfg.IsProduction() && slices.Contains(cfg.CORSOrigin, "*") {
+		return nil, errors.New("CORS_ORIGIN must not contain \"*\" in production: list the exact origins")
 	}
 
 	// The dev pages ship in production behind Basic Auth; the admin/admin

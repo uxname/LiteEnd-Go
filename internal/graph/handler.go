@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/99designs/gqlgen/graphql"
@@ -44,7 +45,10 @@ const wsCloseTryAgain = 1013
 // wsReasonBlocked is the close reason of a socket refused for a blocked account.
 const wsReasonBlocked = "ACCOUNT_BLOCKED"
 
-var errUnauthorizedSocket = errors.New("unauthorized")
+var (
+	errUnauthorizedSocket = errors.New("unauthorized")
+	errTooManySockets     = errors.New("too many open connections")
+)
 
 // credsAuthenticator is the slice of auth.Middleware the WebSocket init needs.
 type credsAuthenticator interface {
@@ -58,6 +62,33 @@ type wsLimits struct {
 	pingPong    time.Duration // idle sockets that stop answering pings are closed
 	tokenGrace  time.Duration // how long a socket may outlive its bearer token
 	blockCheck  time.Duration // how often a socket's user is checked for a block; 0: never
+	maxPerUser  int           // open sockets one user may hold on this replica
+}
+
+// wsConns counts a replica's open sockets per user: every socket holds a goroutine,
+// pings and a block check, and the HTTP rate limit only meters new connections.
+type wsConns struct {
+	mu sync.Mutex
+	n  map[int32]int
+}
+
+// acquire takes one of the user's socket slots; false when all are taken.
+func (c *wsConns) acquire(userID int32, limit int) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n[userID] >= limit {
+		return false
+	}
+	c.n[userID]++
+	return true
+}
+
+func (c *wsConns) release(userID int32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n[userID]--; c.n[userID] <= 0 {
+		delete(c.n, userID)
+	}
 }
 
 // opLimiter charges one event to a rate budget (redis.Limiter).
@@ -66,10 +97,11 @@ type opLimiter interface {
 }
 
 type (
-	connCancelKey struct{}
-	rateKeyKey    struct{}
-	wsConnKey     struct{}
-	wsCredsKey    struct{}
+	connCancelKey  struct{}
+	connReleaseKey struct{}
+	rateKeyKey     struct{}
+	wsConnKey      struct{}
+	wsCredsKey     struct{}
 	// subscriptionSlotsKey carries a socket's chan struct{} of live subscriptions.
 	subscriptionSlotsKey struct{}
 )
@@ -101,6 +133,7 @@ func NewHandler(
 		pingPong:    config.WSPingPongInterval,
 		tokenGrace:  config.OIDCClockSkew,
 		blockCheck:  config.WSBlockCheckInterval,
+		maxPerUser:  config.WSMaxConnsPerUser,
 	})
 }
 
@@ -130,6 +163,7 @@ func newHandler(
 	// every origin. coder/websocket still lets same-origin and Origin-less
 	// (non-browser) clients through, so only cross-origin browsers are refused.
 	accept := coderws.AcceptOptions{OriginPatterns: allowedOrigins}
+	conns := &wsConns{n: make(map[int32]int)}
 
 	// WebSocket transport. gqlgen negotiates both the modern
 	// "graphql-transport-ws" (graphql-ws lib) and legacy subprotocols, so the
@@ -147,10 +181,13 @@ func newHandler(
 		PingPongInterval:      limits.pingPong,
 		PayloadReadLimit:      &readLimit,
 		Implementation:        transport.CoderWebsocketImplementation{AcceptOptions: accept},
-		InitFunc:              initSocket(mw, limits),
+		InitFunc:              initSocket(mw, limits, conns),
 		CloseFunc: func(ctx context.Context, _ int) {
 			if cancel, ok := ctx.Value(connCancelKey{}).(context.CancelFunc); ok {
 				cancel()
+			}
+			if release, ok := ctx.Value(connReleaseKey{}).(func()); ok {
+				release()
 			}
 		},
 	})
@@ -212,7 +249,7 @@ func newHandler(
 }
 
 // initSocket authenticates connection_init and bounds how long the socket lives.
-func initSocket(mw credsAuthenticator, limits wsLimits) transport.WebsocketInitFunc {
+func initSocket(mw credsAuthenticator, limits wsLimits, conns *wsConns) transport.WebsocketInitFunc {
 	return func(ctx context.Context, initPayload transport.InitPayload) (context.Context, *transport.InitPayload, error) {
 		bearer := auth.StripBearer(initPayload.Authorization())
 		mockSub := initPayload.GetString("x-mock-sub")
@@ -232,6 +269,13 @@ func initSocket(mw credsAuthenticator, limits wsLimits) transport.WebsocketInitF
 			ctx = transport.WithWebsocketCloseCode(ctx, wsCloseUnauthorized)
 			return transport.AppendCloseReason(ctx, "unauthorized"), nil, errUnauthorizedSocket
 		}
+		if !conns.acquire(user.ID, limits.maxPerUser) {
+			ctx = transport.WithWebsocketCloseCode(ctx, wsCloseTryAgain)
+			return transport.AppendCloseReason(ctx, errTooManySockets.Error()), nil, errTooManySockets
+		}
+		// CloseFunc frees the slot; once makes a repeated close harmless.
+		var once sync.Once
+		ctx = context.WithValue(ctx, connReleaseKey{}, func() { once.Do(func() { conns.release(user.ID) }) })
 		ctx = context.WithValue(auth.WithUser(ctx, user), wsConnKey{}, true)
 		ctx = context.WithValue(ctx, wsCredsKey{}, wsCreds{bearer: bearer, mockSub: mockSub})
 		ctx = context.WithValue(ctx, subscriptionSlotsKey{}, make(chan struct{}, config.WSMaxSubscriptionsPerConn))

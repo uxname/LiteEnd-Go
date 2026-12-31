@@ -240,7 +240,7 @@ func TestWebsocket_AuthOutageIsNotUnauthorized(t *testing.T) {
 func TestWebsocket_SilentSocketClosedAfterInitTimeout(t *testing.T) {
 	t.Parallel()
 	h := newHandler(&resolver.Resolver{}, expiringAuth{}, nil, true, nil,
-		wsLimits{initTimeout: 200 * time.Millisecond, pingPong: time.Hour})
+		wsLimits{initTimeout: 200 * time.Millisecond, pingPong: time.Hour, maxPerUser: config.WSMaxConnsPerUser})
 	url, _ := wsTestServer(t, h)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -259,7 +259,7 @@ func TestWebsocket_SilentSocketClosedAfterInitTimeout(t *testing.T) {
 func TestWebsocket_IdleSocketWithoutPongClosed(t *testing.T) {
 	t.Parallel()
 	h := newHandler(&resolver.Resolver{}, expiringAuth{}, nil, true, nil,
-		wsLimits{initTimeout: time.Second, pingPong: 100 * time.Millisecond})
+		wsLimits{initTimeout: time.Second, pingPong: 100 * time.Millisecond, maxPerUser: config.WSMaxConnsPerUser})
 	url, _ := wsTestServer(t, h)
 	conn := wsDial(t, url, map[string]any{})
 
@@ -270,12 +270,35 @@ func TestWebsocket_IdleSocketWithoutPongClosed(t *testing.T) {
 func TestWebsocket_SocketClosedWhenTokenExpires(t *testing.T) {
 	t.Parallel()
 	h := newHandler(&resolver.Resolver{}, expiringAuth{exp: time.Now().Add(300 * time.Millisecond)}, nil, true, nil,
-		wsLimits{initTimeout: time.Second, pingPong: time.Hour})
+		wsLimits{initTimeout: time.Second, pingPong: time.Hour, maxPerUser: config.WSMaxConnsPerUser})
 	url, _ := wsTestServer(t, h)
 	conn := wsDial(t, url, map[string]any{})
 	wsAck(t, conn)
 
 	_ = wsCloseStatus(t, conn, 3*time.Second)
+}
+
+// One user may hold maxPerUser sockets on a replica: the next is refused with
+// "try again later", and closing one frees its slot.
+func TestWebsocket_OpenSocketsCappedPerUser(t *testing.T) {
+	t.Parallel()
+	h := newHandler(&resolver.Resolver{}, expiringAuth{}, nil, true, nil,
+		wsLimits{initTimeout: time.Second, pingPong: time.Hour, maxPerUser: 2})
+	url, _ := wsTestServer(t, h)
+	first := wsDial(t, url, map[string]any{})
+	wsAck(t, first)
+	second := wsDial(t, url, map[string]any{})
+	wsAck(t, second)
+
+	require.Equal(t, coderws.StatusTryAgainLater, wsCloseStatus(t, wsDial(t, url, map[string]any{}), 5*time.Second))
+
+	require.NoError(t, first.Close(coderws.StatusNormalClosure, ""))
+	// The server frees the slot when it sees the close, so retry.
+	require.Eventually(t, func() bool {
+		conn := wsDial(t, url, map[string]any{})
+		f, err := wsRead(t, conn, 2*time.Second)
+		return err == nil && f.Type == "connection_ack"
+	}, 4*time.Second, 100*time.Millisecond)
 }
 
 // countingLimiter allows the first budget events and records every key charged.
@@ -298,7 +321,7 @@ func (l *countingLimiter) charged() []string {
 	return append([]string(nil), l.keys...)
 }
 
-var testLimits = wsLimits{initTimeout: time.Second, pingPong: time.Hour}
+var testLimits = wsLimits{initTimeout: time.Second, pingPong: time.Hour, maxPerUser: config.WSMaxConnsPerUser}
 
 // The HTTP rate limiter sees only the upgrade request, so every operation sent
 // over the socket must be charged to the same per-IP budget by the handler.
