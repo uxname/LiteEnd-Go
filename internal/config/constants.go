@@ -2,7 +2,8 @@ package config
 
 import "time"
 
-// Ported 1:1 from the TypeScript src/common/constants.ts to preserve behaviour.
+// Limits, timeouts and defaults the app is tuned with; every value is a constant,
+// so a change is a reviewed commit, not an environment variable.
 const (
 	// RateLimitMax is the maximum number of requests allowed per RateLimitWindow.
 	RateLimitMax = 100
@@ -152,7 +153,7 @@ const (
 	// ProfileCacheKeyPrefix is the Redis key prefix for cached profiles.
 	ProfileCacheKeyPrefix = "profile:sub:"
 
-	// Upload limits (per @fastify/multipart config).
+	// Upload limits: one file and one request.
 	UploadMaxFileSize = 5 * 1024 * 1024
 	UploadMaxFiles    = 10
 	// UploadMaxFilenameBytes bounds the client filename kept as metadata.

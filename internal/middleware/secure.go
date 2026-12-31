@@ -6,7 +6,7 @@ import (
 	"github.com/unrolled/secure"
 )
 
-// SecureHeaders applies security headers analogous to @fastify/helmet:
+// SecureHeaders applies security headers:
 // CSP, frame options, content-type nosniff, and HSTS in production.
 func SecureHeaders(isProd bool) func(http.Handler) http.Handler {
 	sec := secure.New(secure.Options{

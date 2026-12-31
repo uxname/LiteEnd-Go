@@ -23,9 +23,9 @@ type Allower interface {
 }
 
 // RateLimit returns a Redis-backed (GCRA) rate-limiting middleware.
-// Mirrors @fastify/rate-limit: RateLimitMax requests per RateLimitWindow.
+// Allows RateLimitMax requests per RateLimitWindow.
 // For /upload and /graphql the key is "auth:{ip}", otherwise the bare IP,
-// matching the TypeScript keyGenerator.
+// as RateKey builds it.
 func RateLimit(rdb *redis.Client) func(http.Handler) http.Handler {
 	limit := throttle(appredis.NewLimiter(rdb, config.RateLimitMax, config.RateLimitWindow), RateKey)
 	return func(next http.Handler) http.Handler {
