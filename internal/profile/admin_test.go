@@ -40,7 +40,7 @@ func (f *fakeList) CountListedProfiles(_ context.Context, arg sqlc.CountListedPr
 func TestAdminList_PicksTheDirectionAndPassesTheWindow(t *testing.T) {
 	t.Parallel()
 	f := &fakeList{}
-	a := profile.NewAdmin(f)
+	a := profile.NewAdmin(f, nil, nil)
 	after := int32(9)
 	p := profile.ListParams{ByName: true, AfterID: &after, AfterKey: "bob", Offset: 40, Limit: 21}
 
@@ -62,7 +62,7 @@ func TestAdminList_PicksTheDirectionAndPassesTheWindow(t *testing.T) {
 func TestAdminList_SearchIsTakenLiterally(t *testing.T) {
 	t.Parallel()
 	f := &fakeList{}
-	a := profile.NewAdmin(f)
+	a := profile.NewAdmin(f, nil, nil)
 	filter := profile.Filter{Search: `50%_a\b`}
 
 	_, err := a.List(context.Background(), profile.ListParams{Filter: filter})
@@ -80,7 +80,7 @@ func TestAdminList_SearchIsTakenLiterally(t *testing.T) {
 
 func TestAdminList_Errors(t *testing.T) {
 	t.Parallel()
-	a := profile.NewAdmin(&fakeList{err: errors.New("db down")})
+	a := profile.NewAdmin(&fakeList{err: errors.New("db down")}, nil, nil)
 	_, err := a.List(context.Background(), profile.ListParams{})
 	require.ErrorContains(t, err, "db down")
 	_, err = a.List(context.Background(), profile.ListParams{Desc: true})

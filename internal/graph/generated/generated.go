@@ -67,10 +67,13 @@ type ComplexityRoot struct {
 	}
 
 	Mutation struct {
-		AddTestJob    func(childComplexity int, message string) int
-		Echo          func(childComplexity int, text string) int
-		RemoveAvatar  func(childComplexity int) int
-		UpdateProfile func(childComplexity int, input model.ProfileUpdateInput) int
+		AddTestJob      func(childComplexity int, message string) int
+		BlockProfile    func(childComplexity int, id string) int
+		Echo            func(childComplexity int, text string) int
+		RemoveAvatar    func(childComplexity int) int
+		SetProfileRoles func(childComplexity int, id string, roles []sqlc.ProfileRole) int
+		UnblockProfile  func(childComplexity int, id string) int
+		UpdateProfile   func(childComplexity int, input model.ProfileUpdateInput) int
 	}
 
 	PageInfo struct {
@@ -112,6 +115,9 @@ type MutationResolver interface {
 	UpdateProfile(ctx context.Context, input model.ProfileUpdateInput) (*model.Profile, error)
 	RemoveAvatar(ctx context.Context) (*model.Profile, error)
 	AddTestJob(ctx context.Context, message string) (bool, error)
+	SetProfileRoles(ctx context.Context, id string, roles []sqlc.ProfileRole) (*model.AdminProfile, error)
+	BlockProfile(ctx context.Context, id string) (*model.AdminProfile, error)
+	UnblockProfile(ctx context.Context, id string) (*model.AdminProfile, error)
 	Echo(ctx context.Context, text string) (string, error)
 }
 type QueryResolver interface {
@@ -243,6 +249,17 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.AddTestJob(childComplexity, args["message"].(string)), true
+	case "Mutation.blockProfile":
+		if e.ComplexityRoot.Mutation.BlockProfile == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_blockProfile_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.BlockProfile(childComplexity, args["id"].(string)), true
 	case "Mutation.echo":
 		if e.ComplexityRoot.Mutation.Echo == nil {
 			break
@@ -260,6 +277,28 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.RemoveAvatar(childComplexity), true
+	case "Mutation.setProfileRoles":
+		if e.ComplexityRoot.Mutation.SetProfileRoles == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_setProfileRoles_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.SetProfileRoles(childComplexity, args["id"].(string), args["roles"].([]sqlc.ProfileRole)), true
+	case "Mutation.unblockProfile":
+		if e.ComplexityRoot.Mutation.UnblockProfile == nil {
+			break
+		}
+
+		args, err := ec.field_Mutation_unblockProfile_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Mutation.UnblockProfile(childComplexity, args["id"].(string)), true
 	case "Mutation.updateProfile":
 		if e.ComplexityRoot.Mutation.UpdateProfile == nil {
 			break
@@ -701,6 +740,15 @@ type Mutation {
   "Adds a job to the test queue"
   addTestJob(message: String!): Boolean!
 
+  "Replace a profile's roles (needs PROFILES_MANAGE). The last administrator stays one."
+  setProfileRoles(id: ID!, roles: [ProfileRole!]!): AdminProfile!
+
+  "Block a person, at once (needs PROFILES_MANAGE). Never yourself or the last administrator."
+  blockProfile(id: ID!): AdminProfile!
+
+  "Lift a block (needs PROFILES_MANAGE)."
+  unblockProfile(id: ID!): AdminProfile!
+
   "Echo mutation — returns the input text (ADMIN only, dev utility)"
   echo(text: String!): String!
 }
@@ -933,6 +981,20 @@ func (ec *executionContext) field_Mutation_addTestJob_args(ctx context.Context, 
 	return args, nil
 }
 
+func (ec *executionContext) field_Mutation_blockProfile_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
+	return args, nil
+}
+
 func (ec *executionContext) field_Mutation_echo_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -944,6 +1006,42 @@ func (ec *executionContext) field_Mutation_echo_args(ctx context.Context, rawArg
 		return nil, err
 	}
 	args["text"] = arg0
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_setProfileRoles_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "roles",
+		func(ctx context.Context, v any) ([]sqlc.ProfileRole, error) {
+			return ec.unmarshalNProfileRole2ᚕgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋdbᚋsqlcᚐProfileRoleᚄ(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["roles"] = arg1
+	return args, nil
+}
+
+func (ec *executionContext) field_Mutation_unblockProfile_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "id",
+		func(ctx context.Context, v any) (string, error) {
+			return ec.unmarshalNID2string(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["id"] = arg0
 	return args, nil
 }
 
@@ -1625,6 +1723,138 @@ func (ec *executionContext) fieldContext_Mutation_addTestJob(ctx context.Context
 	}()
 	ctx = graphql.WithFieldContext(ctx, fc)
 	if fc.Args, err = ec.field_Mutation_addTestJob_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_setProfileRoles(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_setProfileRoles(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().SetProfileRoles(ctx, fc.Args["id"].(string), fc.Args["roles"].([]sqlc.ProfileRole))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.AdminProfile) graphql.Marshaler {
+			return ec.marshalNAdminProfile2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfile(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_setProfileRoles(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AdminProfile(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_setProfileRoles_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_blockProfile(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_blockProfile(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().BlockProfile(ctx, fc.Args["id"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.AdminProfile) graphql.Marshaler {
+			return ec.marshalNAdminProfile2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfile(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_blockProfile(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AdminProfile(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_blockProfile_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Mutation_unblockProfile(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Mutation_unblockProfile(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Mutation().UnblockProfile(ctx, fc.Args["id"].(string))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.AdminProfile) graphql.Marshaler {
+			return ec.marshalNAdminProfile2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfile(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Mutation_unblockProfile(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Mutation",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AdminProfile(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Mutation_unblockProfile_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
 		ec.Error(ctx, err)
 		return fc, err
 	}
@@ -3720,6 +3950,27 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 		case "addTestJob":
 			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
 				return ec._Mutation_addTestJob(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "setProfileRoles":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_setProfileRoles(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "blockProfile":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_blockProfile(ctx, field)
+			})
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "unblockProfile":
+			out.Values[i] = ec.OperationContext.RootResolverMiddleware(innerCtx, func(ctx context.Context) (res graphql.Marshaler) {
+				return ec._Mutation_unblockProfile(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
 				out.Invalids++

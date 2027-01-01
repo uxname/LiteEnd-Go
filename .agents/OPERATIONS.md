@@ -202,47 +202,40 @@ the newer one, so it always ends on the latest state. The decision record is [AD
 
 ## Changing a role
 
-No API grants or revokes a role: `profiles.roles` is edited in the database. The
-auth path reads a profile — roles included — from its Redis copy
-(`profile:sub:<oidc_sub>`, kept for `config.ProfileCacheTTL`), so a revoked
-role keeps working until that copy expires. To make a change take effect at once,
-drop the copy in the same breath:
+An administrator does it through the API: `setProfileRoles(id, roles)`
+([ADR-0010](../docs/adr/0010-roles-and-blocks-are-changed-through-the-api.md)). Find the
+`id` with `profiles` or `profilePage`. The last unblocked administrator cannot be demoted.
+
+**The first administrator** is made in the database, as is anything when no
+administrator can sign in:
 
 ```bash
 # With the backend's DATABASE_* and REDIS_* exported. REDISCLI_AUTH, not -a: an
 # argument shows the password in the process list.
 PGPASSWORD="$DATABASE_PASSWORD" psql -h "$DATABASE_HOST" -p "$DATABASE_PORT" \
   -U "$DATABASE_USER" -d "$DATABASE_NAME" \
-  -c "UPDATE profiles SET roles = '{USER}' WHERE oidc_sub = '<sub>';"
+  -c "UPDATE profiles SET roles = '{USER,ADMIN}' WHERE oidc_sub = '<sub>';"
 REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" DEL 'profile:sub:<sub>'
 ```
 
-Repeat the `DEL` after a second: a request that read the old row just before the
-`UPDATE` may have cached it again.
-
-A derived product that adds a role-management API must invalidate that key on
-every role write, as `profile.Service.Update` already does for profile edits.
-
-## Blocking a user
-
-A blocked person is refused with `ACCOUNT_BLOCKED` (403) in GraphQL, 403 on
-`/upload`, and close `4403 ACCOUNT_BLOCKED` on a new WebSocket. No API sets the
-block; like a role, it is set in the database, and the cached copy is dropped:
-
-```bash
-# Environment as in "Changing a role". Unblock: SET blocked_at = NULL, same DEL.
-PGPASSWORD="$DATABASE_PASSWORD" psql -h "$DATABASE_HOST" -p "$DATABASE_PORT" \
-  -U "$DATABASE_USER" -d "$DATABASE_NAME" \
-  -c "UPDATE profiles SET blocked_at = now() WHERE oidc_sub = '<sub>';"
-REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" DEL 'profile:sub:<sub>'
-```
+The auth path reads a profile from its Redis copy (`profile:sub:<oidc_sub>`, kept for
+`config.ProfileCacheTTL`), hence the `DEL`: without it a SQL change waits for the copy
+to expire. Repeat the `DEL` after a second: a request that read the old row just before
+the `UPDATE` may have cached it again.
 
 Without `psql` or `redis-cli` on the machine, run them inside the compose
 containers: `docker compose exec db psql -U <user> -d <database> -c "..."` and
 `docker compose exec redis redis-cli -a <redis-password> DEL 'profile:sub:<sub>'`.
 
-Repeat the `DEL` after a second, for the same reason as with a role. To find
-`<sub>` from a `user_id` in the logs: `SELECT oidc_sub FROM profiles WHERE id = <id>;`
+## Blocking a user
+
+A blocked person is refused with `ACCOUNT_BLOCKED` (403) in GraphQL, 403 on
+`/upload`, and close `4403 ACCOUNT_BLOCKED` on a new WebSocket. An administrator blocks
+with `blockProfile(id)` and lifts it with `unblockProfile(id)`; it applies from the next
+request. Nobody blocks themselves or the last administrator. In SQL (same `DEL` as
+above): `UPDATE profiles SET blocked_at = now() WHERE oidc_sub = '<sub>';`, and
+`NULL` to unblock. To find `<sub>` from a `user_id` in the logs:
+`SELECT oidc_sub FROM profiles WHERE id = <id>;`
 
 What the block does not reach:
 

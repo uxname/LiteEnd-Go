@@ -79,6 +79,8 @@ type Translator interface {
 type ProfileAdmin interface {
 	List(ctx context.Context, p profile.ListParams) ([]profile.Listed, error)
 	Count(ctx context.Context, f profile.Filter) (int64, error)
+	SetRoles(ctx context.Context, actorID, id int32, roles []sqlc.ProfileRole) (sqlc.Profile, error)
+	SetBlocked(ctx context.Context, actorID, id int32, blocked bool) (sqlc.Profile, error)
 }
 
 // Resolver is the root resolver holding all dependencies.

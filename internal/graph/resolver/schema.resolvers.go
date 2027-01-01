@@ -16,6 +16,7 @@ import (
 
 	"github.com/uxname/liteend-go/internal/auth"
 	"github.com/uxname/liteend-go/internal/config"
+	"github.com/uxname/liteend-go/internal/db/sqlc"
 	"github.com/uxname/liteend-go/internal/graph/generated"
 	"github.com/uxname/liteend-go/internal/graph/model"
 	"github.com/uxname/liteend-go/internal/profile"
@@ -75,6 +76,30 @@ func (r *mutationResolver) AddTestJob(ctx context.Context, message string) (bool
 		return false, err
 	}
 	return true, nil
+}
+
+// SetProfileRoles is the resolver for the setProfileRoles field.
+func (r *mutationResolver) SetProfileRoles(ctx context.Context, id string, roles []sqlc.ProfileRole) (*model.AdminProfile, error) {
+	if len(roles) == 0 {
+		return nil, badInput("roles must not be empty")
+	}
+	return accessChange(ctx, id, func(actorID, target int32) (sqlc.Profile, error) {
+		return r.Admin.SetRoles(ctx, actorID, target, roles)
+	})
+}
+
+// BlockProfile is the resolver for the blockProfile field.
+func (r *mutationResolver) BlockProfile(ctx context.Context, id string) (*model.AdminProfile, error) {
+	return accessChange(ctx, id, func(actorID, target int32) (sqlc.Profile, error) {
+		return r.Admin.SetBlocked(ctx, actorID, target, true)
+	})
+}
+
+// UnblockProfile is the resolver for the unblockProfile field.
+func (r *mutationResolver) UnblockProfile(ctx context.Context, id string) (*model.AdminProfile, error) {
+	return accessChange(ctx, id, func(actorID, target int32) (sqlc.Profile, error) {
+		return r.Admin.SetBlocked(ctx, actorID, target, false)
+	})
 }
 
 // Echo is the resolver for the echo field.

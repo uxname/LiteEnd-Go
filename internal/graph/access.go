@@ -48,6 +48,10 @@ var fieldAccess = map[string]access{ //nolint:gochecknoglobals // static table
 	"Mutation.addTestJob":    signedIn,
 	"Mutation.echo":          needs(auth.PermissionDevTools),
 
+	"Mutation.setProfileRoles": needs(auth.PermissionProfilesManage),
+	"Mutation.blockProfile":    needs(auth.PermissionProfilesManage),
+	"Mutation.unblockProfile":  needs(auth.PermissionProfilesManage),
+
 	"Subscription.profileUpdated": signedIn,
 }
 

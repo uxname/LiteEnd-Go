@@ -152,12 +152,21 @@ func (s *Service) Update(
 	if err != nil {
 		return sqlc.Profile{}, nil, fmt.Errorf("update profile: %w", err)
 	}
-	p := row.Profile
-	// Refresh cache with the new value. The delete is not redundant with the set
-	// below: if that set fails, the old profile must not survive until the TTL.
-	s.invalidate(ctx, sub)
-	s.toCache(ctx, p, s.cache.SetString)
-	return p, row.PreviousAvatarUrl, nil
+	s.expire(ctx, sub)
+	return row.Profile, row.PreviousAvatarUrl, nil
+}
+
+// expire drops the cached copy after a write and holds its key empty for a while,
+// so a read that started before the write cannot put the old row back (reads only
+// add). Writing the new row instead let two racing writes finish in the wrong
+// order, and a profile edit could then cache its owner as not yet blocked.
+func (s *Service) expire(ctx context.Context, sub string) {
+	// The write has happened: a caller who gave up must not leave the old copy.
+	ctx = context.WithoutCancel(ctx)
+	if err := s.cache.SetString(ctx, cacheKey(sub), "", config.ProfileCacheHoldTTL); err != nil {
+		logger.From(ctx).Error("profile cache not expired: the old copy may be served until its TTL", "error", err)
+		s.invalidate(ctx, sub)
+	}
 }
 
 // Count returns the total number of profiles (used by the debug resolver).
@@ -174,6 +183,9 @@ func (s *Service) fromCache(ctx context.Context, sub string) (sqlc.Profile, bool
 		if !errors.Is(err, redis.ErrCacheMiss) {
 			logger.From(ctx).Warn("profile cache read failed", "error", err)
 		}
+		return sqlc.Profile{}, false
+	}
+	if raw == "" { // held empty by expire
 		return sqlc.Profile{}, false
 	}
 	var p sqlc.Profile

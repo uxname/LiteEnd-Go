@@ -1,7 +1,7 @@
 # ADR 0005: A blocked user is refused at authentication
 
 - **Date:** 2026-12-26
-- **Status:** accepted
+- **Status:** accepted; "set in the database only" is superseded by ADR-0010
 
 ## Context
 

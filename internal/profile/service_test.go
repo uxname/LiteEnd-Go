@@ -213,12 +213,12 @@ func TestUpdate_InvalidatesCache(t *testing.T) {
 	require.NotNil(t, updated.DisplayName)
 	require.Equal(t, "Bob", *updated.DisplayName)
 
-	// Cache must reflect the new value (refreshed, not stale).
+	// The next read must see the new value, not the cached old one.
 	got, err := svc.FindBySub(ctx, "sub-3")
 	require.NoError(t, err)
 	require.NotNil(t, got.DisplayName)
 	require.Equal(t, "Bob", *got.DisplayName)
-	require.Contains(t, c.data, config.ProfileCacheKeyPrefix+"sub-3")
+	require.Empty(t, c.data[config.ProfileCacheKeyPrefix+"sub-3"], "held empty after a write")
 }
 
 func TestFindOrCreateMockUser_HasAdminRole(t *testing.T) {

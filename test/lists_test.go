@@ -28,6 +28,7 @@ func cursorWalk(t *testing.T, search, field, direction string) []string {
 	var ids []string
 	var after any
 	for range 20 {
+		freshBudget(t)
 		data := gql(t, `query($a:String,$s:String,$f:ProfileSortField!,$d:SortDirection!){
 			profiles(first:2, after:$a, filter:{search:$s}, orderBy:{field:$f, direction:$d}){
 				edges{node{id}} pageInfo{hasNextPage endCursor}}}`,
@@ -48,6 +49,7 @@ func cursorWalk(t *testing.T, search, field, direction string) []string {
 
 func numberedPage(t *testing.T, page int, filter map[string]any, field, direction string) (ids []string, total int) {
 	t.Helper()
+	freshBudget(t)
 	data := gql(t, `query($p:Int,$fi:ProfileFilter,$f:ProfileSortField!,$d:SortDirection!){
 		profilePage(page:$p, pageSize:2, filter:$fi, orderBy:{field:$f, direction:$d}){items{id} total}}`,
 		map[string]any{"p": page, "fi": filter, "f": field, "d": direction}, nil)
@@ -62,11 +64,11 @@ func numberedPage(t *testing.T, page int, filter map[string]any, field, directio
 // Both ways of paging give every profile once, in the same order, also when sort
 // keys are equal.
 func TestProfileLists_BothWaysAgreeAcrossPages(t *testing.T) {
-	amy := seedProfile(t, "list-1", "amy")
-	bobA := seedProfile(t, "list-2", "Bob")
-	bobB := seedProfile(t, "list-3", "bob")
-	bobC := seedProfile(t, "list-4", "BOB")
-	nameless := seedProfile(t, "list-5", "")
+	amy := seedProfile(t, "walk-1", "amy")
+	bobA := seedProfile(t, "walk-2", "Bob")
+	bobB := seedProfile(t, "walk-3", "bob")
+	bobC := seedProfile(t, "walk-4", "BOB")
+	nameless := seedProfile(t, "walk-5", "")
 
 	for _, tc := range []struct {
 		field, direction string
@@ -78,16 +80,16 @@ func TestProfileLists_BothWaysAgreeAcrossPages(t *testing.T) {
 		{"DISPLAY_NAME", "DESC", []string{bobC, bobB, bobA, amy, nameless}},
 	} {
 		name := tc.field + " " + tc.direction
-		require.Equal(t, tc.want, cursorWalk(t, "LIST-", tc.field, tc.direction), name)
+		require.Equal(t, tc.want, cursorWalk(t, "WALK-", tc.field, tc.direction), name)
 
 		var paged []string
 		for page := 1; page <= 3; page++ {
-			ids, total := numberedPage(t, page, map[string]any{"search": "list-"}, tc.field, tc.direction)
+			ids, total := numberedPage(t, page, map[string]any{"search": "walk-"}, tc.field, tc.direction)
 			require.Equal(t, 5, total, name)
 			paged = append(paged, ids...)
 		}
 		require.Equal(t, tc.want, paged, name)
-		ids, total := numberedPage(t, 4, map[string]any{"search": "list-"}, tc.field, tc.direction)
+		ids, total := numberedPage(t, 4, map[string]any{"search": "walk-"}, tc.field, tc.direction)
 		require.Empty(t, ids)
 		require.Equal(t, 5, total)
 	}
@@ -116,6 +118,7 @@ func TestProfileLists_FiltersAreLiteralAndCombine(t *testing.T) {
 func TestProfileLists_AreRefusedWithoutThePermission(t *testing.T) {
 	const sub = "list-plain-user"
 	seedProfile(t, sub, "")
+	freshBudget(t)
 	for _, query := range []string{
 		`{ profiles { edges { node { id } } } }`,
 		`{ profilePage { total } }`,

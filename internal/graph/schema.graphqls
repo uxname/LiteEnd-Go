@@ -189,6 +189,15 @@ type Mutation {
   "Adds a job to the test queue"
   addTestJob(message: String!): Boolean!
 
+  "Replace a profile's roles (needs PROFILES_MANAGE). The last administrator stays one."
+  setProfileRoles(id: ID!, roles: [ProfileRole!]!): AdminProfile!
+
+  "Block a person, at once (needs PROFILES_MANAGE). Never yourself or the last administrator."
+  blockProfile(id: ID!): AdminProfile!
+
+  "Lift a block (needs PROFILES_MANAGE)."
+  unblockProfile(id: ID!): AdminProfile!
+
   "Echo mutation — returns the input text (ADMIN only, dev utility)"
   echo(text: String!): String!
 }

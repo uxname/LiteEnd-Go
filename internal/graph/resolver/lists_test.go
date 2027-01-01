@@ -22,6 +22,9 @@ type fakeAdmin struct {
 	asked  profile.ListParams
 	filter profile.Filter
 	err    error
+
+	actor, target int32
+	blocked       bool
 }
 
 func (f *fakeAdmin) List(_ context.Context, p profile.ListParams) ([]profile.Listed, error) {

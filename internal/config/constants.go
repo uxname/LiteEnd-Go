@@ -156,6 +156,9 @@ const (
 	// Redis. It is also how long a role changed directly in the database keeps
 	// its old effect (see .agents/OPERATIONS.md, "Changing a role").
 	ProfileCacheTTL = 5 * time.Minute
+	// ProfileCacheHoldTTL is how long a written profile stays out of the cache: longer
+	// than any read that started before the write can still take.
+	ProfileCacheHoldTTL = DBQueryTimeout + 5*time.Second
 	// ProfileCacheKeyPrefix is the Redis key prefix for cached profiles.
 	ProfileCacheKeyPrefix = "profile:sub:"
 

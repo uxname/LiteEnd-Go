@@ -32,6 +32,9 @@ func grants(roles []sqlc.ProfileRole, p Permission) bool {
 	return slices.ContainsFunc(permissionRoles[p], func(r sqlc.ProfileRole) bool { return slices.Contains(roles, r) })
 }
 
+// RolesWith returns the roles that hold p.
+func RolesWith(p Permission) []sqlc.ProfileRole { return slices.Clone(permissionRoles[p]) }
+
 // PermissionsOf returns what the roles grant, sorted; never nil.
 func PermissionsOf(roles []sqlc.ProfileRole) []Permission {
 	granted := []Permission{}
