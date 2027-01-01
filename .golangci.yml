@@ -76,6 +76,10 @@ linters:
           msg: use the injected *slog.Logger instead of fmt.Print*
         - pattern: ^panic$ # return an error instead of crashing the process
           msg: return an error instead of panicking
+        # The default client has no time limit and follows redirects.
+        - pattern: ^http\.(DefaultClient|Get|Head|Post|PostForm)$
+          pkg: ^net/http$
+          msg: call an external service through internal/httpclient
     sloglint:
       no-global: "all" # inject *slog.Logger; never use the package-global logger
     funlen:
