@@ -104,7 +104,28 @@ type (
 	wsCredsKey     struct{}
 	// subscriptionSlotsKey carries a socket's chan struct{} of live subscriptions.
 	subscriptionSlotsKey struct{}
+	// wsSocketKey carries the request's *wsSocket.
+	wsSocketKey struct{}
 )
+
+// wsSocket holds the connection a request was upgraded to: gqlgen closes a
+// cancelled socket with 1000 "terminated" and offers no way to say why.
+type wsSocket struct{ conn transport.WebsocketConn }
+
+// capturingWebsocket is gqlgen's adapter, remembering the connection it accepts.
+type capturingWebsocket struct {
+	transport.CoderWebsocketImplementation
+}
+
+func (c capturingWebsocket) Accept(
+	w http.ResponseWriter, r *http.Request, options transport.WebsocketAcceptOptions,
+) (transport.WebsocketConn, error) {
+	conn, err := c.CoderWebsocketImplementation.Accept(w, r, options)
+	if socket, ok := r.Context().Value(wsSocketKey{}).(*wsSocket); ok && err == nil {
+		socket.conn = conn
+	}
+	return conn, err //nolint:wrapcheck // gqlgen's own adapter, passed through
+}
 
 // wsCreds are the credentials a socket authenticated with, kept so every
 // operation can re-resolve the user instead of trusting the init-time copy.
@@ -180,8 +201,10 @@ func newHandler(
 		InitTimeout:           limits.initTimeout,
 		PingPongInterval:      limits.pingPong,
 		PayloadReadLimit:      &readLimit,
-		Implementation:        transport.CoderWebsocketImplementation{AcceptOptions: accept},
-		InitFunc:              initSocket(mw, limits, conns),
+		Implementation: capturingWebsocket{
+			transport.CoderWebsocketImplementation{AcceptOptions: accept},
+		},
+		InitFunc: initSocket(mw, limits, conns),
 		CloseFunc: func(ctx context.Context, _ int) {
 			if cancel, ok := ctx.Value(connCancelKey{}).(context.CancelFunc); ok {
 				cancel()
@@ -244,7 +267,8 @@ func newHandler(
 	// already resolved the client address, and the socket's operations inherit
 	// this request context.
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		req = req.WithContext(context.WithValue(req.Context(), rateKeyKey{}, middleware.RateKey(req)))
+		ctx := context.WithValue(req.Context(), rateKeyKey{}, middleware.RateKey(req))
+		req = req.WithContext(context.WithValue(ctx, wsSocketKey{}, &wsSocket{}))
 		req.Body = oversizeStatus{ReadCloser: req.Body, w: w}
 		srv.ServeHTTP(w, req)
 	})
@@ -427,8 +451,8 @@ func refreshWebsocketUser(mw credsAuthenticator, present graphql.ErrorPresenterF
 	}
 }
 
-// closeWhenBlocked ends a socket once its user is blocked: a subscription runs no
-// further operation that would notice. Any other failure is left alone: the token
+// closeWhenBlocked ends a socket once its user is blocked, with the close code and
+// reason a new one gets: a subscription runs no further operation that would notice. Any other failure is left alone: the token
 // deadline covers expiry, and an outage must not drop every socket.
 func closeWhenBlocked(ctx context.Context, cancel context.CancelFunc, mw credsAuthenticator, every time.Duration) {
 	defer func() {
@@ -445,6 +469,10 @@ func closeWhenBlocked(ctx context.Context, cancel context.CancelFunc, mw credsAu
 			return
 		case <-ticker.C:
 			if _, _, err := mw.AuthenticateCreds(ctx, creds.bearer, creds.mockSub); errors.Is(err, auth.ErrBlocked) {
+				// The first close frame wins, so gqlgen's own 1000 is not sent.
+				if socket, ok := ctx.Value(wsSocketKey{}).(*wsSocket); ok && socket.conn != nil {
+					_ = socket.conn.WriteClose(wsCloseUnauthorized, wsReasonBlocked)
+				}
 				cancel()
 				return
 			}

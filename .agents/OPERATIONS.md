@@ -261,7 +261,7 @@ containers: `docker compose exec db psql -U <user> -d <database> -c "..."` and
 ## Blocking a user
 
 A blocked person is refused with `ACCOUNT_BLOCKED` (403) in GraphQL, 403 on
-`/upload`, and close `4403 ACCOUNT_BLOCKED` on a new WebSocket. An administrator blocks
+`/upload`, and close `4403 ACCOUNT_BLOCKED` on a WebSocket, open or new. An administrator blocks
 with `blockProfile(id)` and lifts it with `unblockProfile(id)`; it applies from the next
 request. Nobody blocks themselves or the last administrator. In SQL (same `DEL` as
 above): `UPDATE profiles SET blocked_at = now() WHERE oidc_sub = '<sub>';`, and
