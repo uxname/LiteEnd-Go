@@ -51,6 +51,7 @@ components:
   logger:  { in: internal/logger }
   version: { in: internal/version }
   httperr: { in: internal/httperr }
+  httpclient: { in: internal/httpclient }
 
 commonComponents:
   - clientip
@@ -58,6 +59,7 @@ commonComponents:
   - logger
   - version
   - httperr
+  - httpclient
 
 deps:
   entrypoint:

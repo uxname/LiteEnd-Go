@@ -79,3 +79,6 @@ override:
     threshold: 100
   - path: ^internal/clientip$
     threshold: 100
+  # Its refusals (private addresses, redirects, retried writes) are the point.
+  - path: ^internal/httpclient$
+    threshold: 96
