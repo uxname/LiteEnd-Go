@@ -294,7 +294,8 @@ func initSocket(mw credsAuthenticator, limits wsLimits, conns *wsConns) transpor
 		if limits.blockCheck > 0 {
 			go closeWhenBlocked(ctx, cancel, mw, limits.blockCheck)
 		}
-		return ctx, &initPayload, nil
+		// No ack payload: echoing connection_init would send the token back.
+		return ctx, nil, nil
 	}
 }
 

@@ -199,6 +199,30 @@ func wsCloseStatus(t *testing.T, conn *coderws.Conn, within time.Duration) coder
 	return -1
 }
 
+// wsCloseError reads until the server closes conn and returns code and reason.
+func wsCloseError(t *testing.T, conn *coderws.Conn) coderws.CloseError {
+	t.Helper()
+	for {
+		if _, err := wsRead(t, conn, 5*time.Second); err != nil {
+			var closed coderws.CloseError
+			require.ErrorAs(t, err, &closed)
+			return closed
+		}
+	}
+}
+
+// The acknowledgement carries nothing: echoing connection_init sent the token back.
+func TestWebsocket_AckDoesNotEchoTheToken(t *testing.T) {
+	t.Parallel()
+	url, _ := wsTestServer(t, mockHandler(&resolver.Resolver{}))
+	conn := wsDial(t, url, map[string]any{"Authorization": "Bearer abc"})
+
+	ack, err := wsRead(t, conn, 5*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, "connection_ack", ack.Type)
+	require.Empty(t, string(ack.Payload))
+}
+
 // An anonymous socket is only ever a held resource (every WS operation needs a
 // user), so connection_init without valid credentials must close it with 4403.
 func TestWebsocket_AnonymousInitRejected(t *testing.T) {
@@ -490,7 +514,7 @@ func TestWebsocket_BlockedUserIsDisconnected(t *testing.T) {
 	wsAck(t, conn)
 
 	a.block.Store(true)
-	require.Equal(t, coderws.StatusNormalClosure, wsCloseStatus(t, conn, 5*time.Second))
+	require.Equal(t, coderws.CloseError{Code: wsCloseUnauthorized, Reason: wsReasonBlocked}, wsCloseError(t, conn))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
