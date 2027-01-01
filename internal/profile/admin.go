@@ -36,7 +36,9 @@ type Transactor func(ctx context.Context, fn func(context.Context, AccessTx) err
 // DBTx is the Transactor of a real database.
 func DBTx(database *db.DB) Transactor {
 	return func(ctx context.Context, fn func(context.Context, AccessTx) error) error {
-		return database.InTx(ctx, func(ctx context.Context, q *sqlc.Queries) error { return fn(ctx, q) })
+		return database.InTx(ctx, func(ctx context.Context, _ pgx.Tx, q *sqlc.Queries) error {
+			return fn(ctx, q)
+		})
 	}
 }
 
