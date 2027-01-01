@@ -2,7 +2,7 @@
 
 ## Auth is mandatory on every admin surface
 
-- An external dashboard (pgweb, RedisInsight, Asynqmon, Garage Web UI) is reachable
+- An external dashboard (pgweb, RedisInsight, River UI, Garage Web UI) is reachable
   only as a site in the `Caddyfile`, served by the Basic-Auth proxy `admin_proxy`
   (`docker-compose.yml`); the dashboard's own service lists no `ports:`. A new
   dashboard follows the same pattern.
@@ -89,7 +89,7 @@ Two endpoints, not interchangeable:
   the same moment against an empty database queue up instead of racing. The port opens
   only after them, so the image's `HEALTHCHECK` allows ten minutes; run a longer
   migration by hand first (`task db:migrate`).
-- On `SIGTERM` the app drains requests for up to 15 s, then jobs for up to 8 s; the prod
+- On `SIGTERM` the app drains requests for up to 15 s, then jobs for up to 8 s (then cancels them); the prod
   compose gives it 30 s before the kill (`stop_grace_period`).
 - Before raising N, size two variables: `DB_POOL_MAX` and `TRUSTED_PROXY_HOPS`
   (below).
@@ -98,6 +98,37 @@ Two endpoints, not interchangeable:
 - Full guide: the meta repo's `docs/DEPLOY.md`. Why storage and the client
   address are shaped this way:
   [ADR-0002](../docs/adr/0002-object-storage-and-trusted-client-ip.md).
+
+## Background jobs
+
+Jobs live in Postgres (`river_job`). Redis stays for rate limits, the profile cache and
+subscriptions.
+
+**Finished jobs are deleted** by River's cleaner, which the leader runs every 30 s:
+
+| Job ended as | Kept |
+|---|---|
+| completed | 1 minute (also the window in which a duplicate is refused) |
+| cancelled | 24 hours |
+| failed for good | 90 days, with no cap on the count |
+
+**Load on the database is bounded.** Each copy has a second pool of
+`config.QueueDBPoolMax` (5) connections that only River and the job handlers use, and runs
+5 jobs at once. Requests keep their own `DB_POOL_MAX`; enqueueing uses that one. The
+server-side work is still shared: polling once a second, and inserts, updates and deletes
+for every job. An idle copy costs a few transactions a second.
+
+**Connect directly, or through a session-mode pooler.** PgBouncer in transaction mode is
+not supported: new jobs arrive by `LISTEN`, the migration lock at start is held by a
+session, and the app sets `statement_timeout` when it connects. River has a polling-only
+mode (`Config.PollOnly`, [docs](https://riverqueue.com/docs/pgbouncer)) that drops
+`LISTEN`; the template does not enable it, and it would not lift the other two limits.
+
+**Upgrading a deployment from asynq.** Jobs still in Redis are not moved, and the new
+release never runs them. If none may be lost: stop sending requests to the old copies,
+wait until asynqmon shows no pending, active, scheduled or retry task, then replace them.
+Tasks it shows as archived have already failed and are left behind too. Afterwards the
+`asynq:*` keys in Redis can be deleted; they hold job arguments.
 
 ## Environment
 
@@ -132,7 +163,7 @@ Four variables deserve special care:
   List origins explicitly instead. Production refuses to boot when the list holds `*`.
 
 - **`DB_POOL_MAX`** (default 10) is the pool size of **one** copy: replicas x
-  `DB_POOL_MAX` stays below the Postgres `max_connections` limit (default 100), with
+  (`DB_POOL_MAX` + 5, the job queue's pool) stays below the Postgres `max_connections` limit (default 100), with
   room left for migrations, `psql` sessions and the dashboards. Cross it and Postgres
   refuses new connections — copies start failing `/readyz` in turn while each one
   looks fine on its own.
@@ -252,6 +283,7 @@ What the block does not reach:
 |---|---|---|
 | Postgres `profiles` | `oidc_sub`, display name, bio, avatar link | until deleted |
 | Postgres `uploads` | original filename, uploader's IP, owner | until deleted |
+| Postgres `river_job` | job arguments (the test job: user id and message) | about a minute once done; 90 days if it failed for good |
 | Object storage | the files | until deleted; a replaced or removed avatar is deleted at once ([ADR-0006](../docs/adr/0006-a-replaced-avatar-file-is-deleted.md)) |
 | Redis `profile:sub:<sub>` | a copy of the profile | 5 minutes |
 | Logs | IP addresses, `user_id` | as long as your log storage keeps them |

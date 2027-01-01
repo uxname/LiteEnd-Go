@@ -24,7 +24,6 @@ import (
 
 	coderws "github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-	"github.com/hibiken/asynq"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -37,7 +36,6 @@ import (
 	"github.com/uxname/liteend-go/internal/config"
 	"github.com/uxname/liteend-go/internal/db"
 	"github.com/uxname/liteend-go/internal/db/sqlc"
-	"github.com/uxname/liteend-go/internal/queue"
 	appredis "github.com/uxname/liteend-go/internal/redis"
 )
 
@@ -86,6 +84,9 @@ api_bind_addr = "[::]:3900"
 )
 
 func TestMain(m *testing.M) {
+	if name := os.Getenv(doomedWorkerEnv); name != "" {
+		runDoomedWorker(name)
+	}
 	ctx := context.Background()
 
 	pgC, err := tcpostgres.Run(
@@ -897,26 +898,4 @@ func TestFrozenRedis_ProbeAnswersAndRequestsGoOn(t *testing.T) {
 		require.Less(t, resp.StatusCode, 300, path)
 		require.Less(t, time.Since(start), limit, path)
 	}
-}
-
-// A job that failed for good is archived under its dedup id for 90 days; the
-// same job asked for again must run, not be reported as a duplicate.
-func TestAddTestJob_RunsAgainAfterFailingForGood(t *testing.T) {
-	// Its own Redis database: the app's worker must not pick the job up.
-	rdb := goredis.NewClient(&goredis.Options{
-		Addr: net.JoinHostPort(os.Getenv("REDIS_HOST"), os.Getenv("REDIS_PORT")), DB: 5,
-	})
-	t.Cleanup(func() { _ = rdb.Close() })
-	client, inspector := queue.NewClient(rdb), asynq.NewInspectorFromRedisClient(rdb)
-	require.NoError(t, client.AddTestJob(t.Context(), 1, "m"))
-	pending, err := inspector.ListPendingTasks("default")
-	require.NoError(t, err)
-	require.Len(t, pending, 1)
-	require.NoError(t, inspector.ArchiveTask("default", pending[0].ID))
-
-	require.NoError(t, client.AddTestJob(t.Context(), 1, "m"))
-
-	info, err := inspector.GetTaskInfo("default", pending[0].ID)
-	require.NoError(t, err)
-	require.Equal(t, asynq.TaskStatePending, info.State)
 }

@@ -9,4 +9,6 @@ sql:
         out: internal/db/sqlc
         sql_package: pgx/v5
         emit_json_tags: false
+        # River's tables are in the migrations but no query of ours reads them.
+        omit_unused_structs: true
         emit_pointers_for_null_types: true

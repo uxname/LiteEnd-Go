@@ -15,7 +15,7 @@ for the 5-minute orientation before anything else.
 - **Main tools:** Go 1.27.5 · [chi](https://github.com/go-chi/chi) (router) ·
   [gqlgen](https://gqlgen.com) (GraphQL) · [pgx](https://github.com/jackc/pgx) +
   [sqlc](https://sqlc.dev) (Postgres) · [goose](https://github.com/pressly/goose)
-  (migrations) · [asynq](https://github.com/hibiken/asynq) (jobs, on Redis) ·
+  (migrations) · [River](https://riverqueue.com) (jobs, in Postgres) ·
   `slog` (logs) · go-i18n (translations).
 
 ---
@@ -97,7 +97,7 @@ Read [AGENTS.md](AGENTS.md) once you want the deeper "why" behind the rules.
 | GraphQL | `me`, `updateProfile`, `addTestJob`, admin-only `debug`/`echo`/`testTranslation`, and a `profileUpdated` live subscription (WebSocket) |
 | REST | `POST /upload` (login required, images only, ≤5 MB, ≤10 files; the file goes to object storage and you get a link back, signed and short-lived by default), plus the probes `GET /livez` and `GET /readyz` |
 | Login | OIDC/JWT checked against the provider's keys (JWKS); creates a profile on first login; roles come from the database; dev mock mode |
-| Jobs | an asynq "test" queue with retries and de-duplication (dashboard: Asynqmon) |
+| Jobs | River: a "test" job with retries and de-duplication (dashboard: River UI) |
 | Translations | en/ru, chosen by the `Accept-Language` header, English as fallback |
 | Logs | structured JSON logs that hide secrets and include a request id |
 
@@ -202,7 +202,7 @@ All settings come from environment variables (see `.env.example`). The important
 | `S3_ENDPOINT` | where **the app** reaches the object storage, from inside the network |
 | `S3_PUBLIC_BASE_URL` | where **the browser** downloads files from — a file's URL is this plus `/` plus its object key. Its shape depends on `FILE_VISIBILITY`: see `.env.example` |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` / `S3_BUCKET` / `S3_USE_SSL` | the rest of the storage credentials (`S3_BUCKET` defaults to `uploads`; set `S3_USE_SSL=true` only when the endpoint is https) |
-| `DB_POOL_MAX` | database connections **one copy** may open (default 10) — see below |
+| `DB_POOL_MAX` | database connections **one copy** may open for requests (default 10; jobs add 5) — see below |
 | `TRUSTED_PROXY_HOPS` | how many reverse proxies stand in front of the app (default 1) — see below |
 
 Both of the last two need a value that matches how you deploy. The sizing rules, and
@@ -215,7 +215,7 @@ walks the deployment itself.
 - **GraphQL:** `POST /graphql`. Try it in the playground at `/playground`.
   Live updates use a WebSocket on the same URL (`graphql-transport-ws`).
 - **REST docs:** Scalar API reference at `/docs` (the spec file is at `/openapi.yaml`).
-- **Jobs dashboard:** Asynqmon (its own container, port `:5300`).
+- **Jobs dashboard:** River UI (its own container, port `:5300`).
 - **Storage browser:** Garage Web UI (its own container, port `:5400`).
 
 ## Finding your way around the code
@@ -234,7 +234,7 @@ internal/
   redis/      Redis client, cache, pub/sub
   profile/    the profile service (cache + live-update events)
   upload/     file uploads to S3-compatible object storage (minio-go)
-  queue/      background jobs (asynq)
+  queue/      background jobs (River)
   graph/      GraphQL handler, resolvers, error formatting, logging
   i18n/       translations (en/ru)
   health/     the /livez (alive) and /readyz (ready for traffic) probes

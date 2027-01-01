@@ -37,8 +37,8 @@ type Config struct {
 	DatabaseUser     string `env:"DATABASE_USER" envDefault:"postgres"`
 	DatabasePassword string `env:"DATABASE_PASSWORD,required"`
 	DatabaseName     string `env:"DATABASE_NAME" envDefault:"postgres"`
-	// DBPoolMax is the pool size of ONE replica. Sizing rule:
-	// replicas x DB_POOL_MAX must stay below the Postgres max_connections limit.
+	// DBPoolMax is the pool size of ONE replica for requests. Sizing rule:
+	// replicas x (DB_POOL_MAX + QueueDBPoolMax) stays below max_connections.
 	DBPoolMax int32 `env:"DB_POOL_MAX" envDefault:"10"`
 
 	// Redis
@@ -91,7 +91,7 @@ type Config struct {
 	// Host ports of the companion dev UIs (used to render links on /dev).
 	DBStudioPort    int `env:"DB_STUDIO_PORT" envDefault:"5100"`
 	RedisStudioPort int `env:"REDIS_STUDIO_PORT" envDefault:"5200"`
-	AsynqmonPort    int `env:"ASYNQMON_PORT" envDefault:"5300"`
+	RiverUIPort     int `env:"RIVERUI_PORT" envDefault:"5300"`
 	S3StudioPort    int `env:"S3_STUDIO_PORT" envDefault:"5400"`
 
 	// Basic-auth credentials guarding the app's dev pages (/dev, /playground,

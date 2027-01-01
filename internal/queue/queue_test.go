@@ -5,158 +5,132 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
+	"regexp"
+	"strconv"
 	"testing"
+	"time"
 
-	"github.com/hibiken/asynq"
+	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivermigrate"
+	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/require"
 
+	rootdb "github.com/uxname/liteend-go/db"
 	"github.com/uxname/liteend-go/internal/logger"
 )
 
-func testWorker() *Worker {
-	return &Worker{log: slog.New(slog.DiscardHandler)}
+func testJob(attempt int, message string) *river.Job[TestJobArgs] {
+	return &river.Job[TestJobArgs]{
+		JobRow: &rivertype.JobRow{Attempt: attempt},
+		Args:   TestJobArgs{Message: message},
+	}
 }
 
-func TestHandleTest_RejectsInvalidPayload(t *testing.T) {
-	t.Parallel()
-	w := testWorker()
-	task := asynq.NewTask(TaskTypeTest, []byte("not-json"))
-	err := w.handleTest(context.Background(), task)
-	require.Error(t, err)
-}
+func jsonLog(buf *bytes.Buffer) *slog.Logger { return slog.New(slog.NewJSONHandler(buf, nil)) }
 
-func TestHandleTest_ProcessesValidPayload(t *testing.T) {
-	t.Parallel()
-	w := testWorker()
-	task := asynq.NewTask(TaskTypeTest, []byte(`{"message":"hi","date":"2026-01-01T00:00:00Z"}`))
-	err := w.handleTest(context.Background(), task)
-	require.NoError(t, err)
-}
-
-// A job past its deadline or cancelled by an operator stops, and asynq must learn
-// it did not finish. (A shutdown does not cancel ctx: asynq waits 8 s, then
-// re-queues the job.)
-func TestHandleTest_StopsWhenCancelled(t *testing.T) {
+// A job past its deadline or cancelled stops, and River must learn it did not finish.
+func TestTestWorker_StopsWhenCancelled(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	task := asynq.NewTask(TaskTypeTest, []byte(`{"message":"hi"}`))
-	require.ErrorIs(t, testWorker().handleTest(ctx, task), context.Canceled)
-}
-
-// The task id deduplicates per caller (one user's message must not silently
-// swallow another user's) and never carries the raw message, which would
-// otherwise land in every job log line as task_id.
-func TestTestJobTaskID_IsPerUserAndOpaque(t *testing.T) {
-	t.Parallel()
-	a := testJobTaskID(1, "secret message")
-
-	require.Equal(t, a, testJobTaskID(1, "secret message"), "same user and message dedup")
-	require.NotEqual(t, a, testJobTaskID(2, "secret message"), "another user gets their own job")
-	require.NotContains(t, a, "secret")
-	require.LessOrEqual(t, len(a), 80)
+	require.ErrorIs(t, (&testWorker{}).Work(ctx, testJob(1, "hi")), context.Canceled)
 }
 
 // The worker logs the job, not the user's text.
-func TestHandleTest_DoesNotLogTheMessage(t *testing.T) {
+func TestTestWorker_DoesNotLogTheMessage(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer
-	w := &Worker{log: slog.New(slog.NewJSONHandler(&logs, nil))}
-	ctx := logger.Into(context.Background(), w.log)
-	task := asynq.NewTask(TaskTypeTest, []byte(`{"message":"secret message","date":"2026-01-01T00:00:00Z"}`))
+	ctx := logger.Into(t.Context(), jsonLog(&logs))
 
-	require.NoError(t, w.handleTest(ctx, task))
+	require.NoError(t, (&testWorker{}).Work(ctx, testJob(1, "secret message")))
 	require.NotContains(t, logs.String(), "secret message")
 	require.Contains(t, logs.String(), `"message_len":14`)
 }
 
-func TestRecoverer_TurnsPanicIntoError(t *testing.T) {
+func TestTestWorker_RetryDelayGrows(t *testing.T) {
 	t.Parallel()
-	w := testWorker()
-	wrapped := w.recoverer(asynq.HandlerFunc(func(_ context.Context, _ *asynq.Task) error {
-		panic("boom")
-	}))
-	task := asynq.NewTask(TaskTypeTest, []byte("{}"))
-
-	require.NotPanics(t, func() {
-		err := wrapped.ProcessTask(context.Background(), task)
-		require.Error(t, err, "a panicking handler must surface an error so asynq retries")
-	})
+	for attempt, bounds := range map[int][2]time.Duration{1: {15, 45}, 2: {16, 75}, 3: {31, 121}} {
+		wait := time.Until((&testWorker{}).NextRetry(testJob(attempt, "")))
+		require.Greater(t, wait, (bounds[0]-1)*time.Second, attempt)
+		require.Less(t, wait, bounds[1]*time.Second, attempt)
+	}
 }
 
-func TestRecoverer_PassesThroughSuccess(t *testing.T) {
+// A job enqueued by a request is traceable back to it: the id goes into the
+// job's metadata on insert and onto every line the job logs.
+func TestJobContext_CorrelatesToTheEnqueueingRequest(t *testing.T) {
 	t.Parallel()
-	w := testWorker()
-	wrapped := w.recoverer(asynq.HandlerFunc(func(_ context.Context, _ *asynq.Task) error {
-		return nil
-	}))
-	err := wrapped.ProcessTask(context.Background(), asynq.NewTask(TaskTypeTest, []byte("{}")))
+	var logs bytes.Buffer
+	m := &jobContext{log: jsonLog(&logs)}
+
+	params := []*rivertype.JobInsertParams{{Metadata: []byte(`{"kept":1}`)}}
+	ctx := context.WithValue(t.Context(), chimw.RequestIDKey, "req-7")
+	_, err := m.InsertMany(ctx, params, func(context.Context) ([]*rivertype.JobInsertResult, error) { return nil, nil })
 	require.NoError(t, err)
-}
+	require.JSONEq(t, `{"kept":1,"request_id":"req-7"}`, string(params[0].Metadata))
 
-func TestAccessLog_PassesHandlerErrorUnchanged(t *testing.T) {
-	t.Parallel()
-	w := testWorker()
-	sentinel := errors.New("handler failed")
-	wrapped := w.accessLog(asynq.HandlerFunc(func(_ context.Context, _ *asynq.Task) error {
-		return sentinel
-	}))
-	err := wrapped.ProcessTask(context.Background(), asynq.NewTask(TaskTypeTest, []byte("{}")))
-	require.ErrorIs(t, err, sentinel)
-}
-
-func TestErrorHandler_DoesNotPanic(t *testing.T) {
-	t.Parallel()
-	log := slog.New(slog.DiscardHandler)
-	h := errorHandler(log)
-	require.NotPanics(t, func() {
-		h.HandleError(
-			context.Background(),
-			asynq.NewTask(TaskTypeTest, []byte("{}")),
-			errors.New("job blew up"),
-		)
-	})
-}
-
-func TestAsynqLogger_AllLevelsAreSafe(t *testing.T) {
-	t.Parallel()
-	l := &asynqLogger{log: slog.New(slog.DiscardHandler)}
-	require.NotPanics(t, func() {
-		l.Debug("d")
-		l.Info("i")
-		l.Warn("w")
-		l.Error("e")
-		l.Fatal("f")
-	})
-}
-
-func TestPayloadRequestID(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, "req-42", payloadRequestID(
-		asynq.NewTask(TaskTypeTest, []byte(`{"message":"hi","request_id":"req-42"}`))))
-	require.Empty(t, payloadRequestID(asynq.NewTask(TaskTypeTest, []byte(`{"message":"hi"}`))),
-		"a payload without the field is fine, just uncorrelated")
-	require.Empty(t, payloadRequestID(asynq.NewTask(TaskTypeTest, []byte("not-json"))))
-}
-
-// A job enqueued by a request must be traceable back to it: asynq carries no
-// headers, so the id travels in the payload and jobLogger puts it back on every
-// line the handler writes.
-func TestJobLogger_CorrelatesToTheEnqueueingRequest(t *testing.T) {
-	t.Parallel()
-	var buf bytes.Buffer
-	w := &Worker{log: slog.New(slog.NewJSONHandler(&buf, nil))}
-
-	handler := w.jobLogger(asynq.HandlerFunc(func(ctx context.Context, _ *asynq.Task) error {
+	job := &rivertype.JobRow{Kind: "test", ID: 5, Metadata: params[0].Metadata}
+	require.NoError(t, m.Work(t.Context(), job, func(ctx context.Context) error {
 		logger.From(ctx).Info("doing work")
+		require.Equal(t, "req-7", chimw.GetReqID(ctx), "carried on to calls the job makes")
 		return nil
 	}))
-	task := asynq.NewTask(TaskTypeTest, []byte(`{"message":"hi","request_id":"req-7"}`))
-	require.NoError(t, handler.ProcessTask(context.Background(), task))
+	for _, raw := range bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {
+		var line map[string]any
+		require.NoError(t, json.Unmarshal(raw, &line))
+		require.Equal(t, "req-7", line["request_id"], string(raw))
+		require.Equal(t, "test", line["type"])
+	}
+}
 
-	var line map[string]any
-	require.NoError(t, json.Unmarshal(buf.Bytes(), &line))
-	require.Equal(t, "req-7", line["request_id"])
-	require.Equal(t, TaskTypeTest, line["type"])
+func TestJobContext_KeepsTheErrorAndLogsAFailure(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	m := &jobContext{log: jsonLog(&logs)}
+	sentinel := errors.New("handler failed")
+	job := &rivertype.JobRow{}
+
+	err := m.Work(t.Context(), job, func(context.Context) error { return sentinel })
+	require.ErrorIs(t, err, sentinel)
+	require.Panics(t, func() {
+		_ = m.Work(t.Context(), job, func(context.Context) error { panic("boom") })
+	}, "River recovers the panic, not the middleware")
+	require.Equal(t, 2, bytes.Count(logs.Bytes(), []byte(`"level":"ERROR","msg":"job_finished"`)))
+}
+
+func TestErrorHandler_LogsAtError(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	h := &errorHandler{log: jsonLog(&logs)}
+	job := &rivertype.JobRow{Metadata: []byte(`{"request_id":"req-9"}`)}
+
+	require.Nil(t, h.HandleError(t.Context(), job, errors.New("job blew up")))
+	require.Nil(t, h.HandlePanic(t.Context(), job, "boom", "stack"))
+	for _, want := range []string{"job_failed", "job blew up", "job_panic", "boom", "req-9"} {
+		require.Contains(t, logs.String(), want)
+	}
+}
+
+// Upgrading River can add a table change. It reaches the database only through a
+// goose migration, and nothing at run time would say that one is missing.
+func TestRiverMigrationsAreUpToDate(t *testing.T) {
+	t.Parallel()
+	migrator, err := rivermigrate.New(riverpgxv5.New(nil), nil)
+	require.NoError(t, err)
+	all := migrator.AllVersions()
+
+	files, err := fs.Glob(rootdb.Migrations, "migrations/*_river_v*.sql")
+	require.NoError(t, err)
+	latest := 0
+	for _, file := range files {
+		v, err := strconv.Atoi(regexp.MustCompile(`_river_v(\d+)\.sql$`).FindStringSubmatch(file)[1])
+		require.NoError(t, err)
+		latest = max(latest, v)
+	}
+	require.Equal(t, all[len(all)-1].Version, latest,
+		"River has a newer schema: run 'task migration:river' (see .agents/ARCHITECTURE.md)")
 }

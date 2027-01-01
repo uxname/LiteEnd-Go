@@ -24,7 +24,7 @@ Commands are `task <name>` (`go-task <name>` on Arch Linux). Dev tools run as
 
 | Your task | Read |
 |---|---|
-| **Add or change** a resolver, query, permission, list field (copy `profiles`), migration, job, REST route, external call, translation, env variable; auth, errors, logging, subscriptions; **place** a new package in the layers | [.agents/ARCHITECTURE.md](./.agents/ARCHITECTURE.md) |
+| **Add or change** a resolver, query, permission, list field (copy `profiles`), migration, background job, REST route, external call, translation, env variable; auth, errors, logging, subscriptions; **place** a new package in the layers | [.agents/ARCHITECTURE.md](./.agents/ARCHITECTURE.md) |
 | **Tests**: unit vs integration, what new code must cover, a coverage floor blocks you | [.agents/TESTING.md](./.agents/TESTING.md) |
 | A **gate** is failing | [.agents/QUALITY-GATES.md](./.agents/QUALITY-GATES.md) |
 | **Env** vars, admin **dashboards**, volumes, **deploy**; rate limits, health probes, roles, personal data | [.agents/OPERATIONS.md](./.agents/OPERATIONS.md) |

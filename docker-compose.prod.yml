@@ -8,7 +8,7 @@
 #
 # Runs in as many copies as asked for — `up -d --scale app=N`. Nothing here is
 # per-copy state (no host port, no volume), so the copies differ by container
-# name only. Two numbers to size before raising N: N x DB_POOL_MAX must stay
+# name only. Two numbers to size before raising N: N x (DB_POOL_MAX + 5) must stay
 # under the database's connection limit, and TRUSTED_PROXY_HOPS must match the
 # number of proxies actually in front of the app.
 #
@@ -87,7 +87,7 @@ services:
       S3_USE_SSL: ${S3_USE_SSL:-false}
       FILE_VISIBILITY: ${FILE_VISIBILITY:-private}
       FILE_LINK_TTL_MINUTES: ${FILE_LINK_TTL_MINUTES:-60}
-      # Per-copy pool: N copies x this must stay under the database's limit.
+      # Per-copy pool: N copies x (this + 5 for jobs) stays under the database's limit.
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
       # How many proxies sit in front; the client address is taken that many
       # entries from the right of X-Forwarded-For.

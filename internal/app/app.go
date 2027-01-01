@@ -65,6 +65,22 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 
 	srv := server.New(cfg, log, rdb.Raw())
 
+	// Queue. Its
+	// workers get a pool of their own, so they cannot starve the requests.
+	queueCfg := *cfg
+	queueCfg.DBPoolMax = config.QueueDBPoolMax
+	queueDB, err := db.New(ctx, &queueCfg)
+	if err != nil {
+		app.Close()
+		return nil, err
+	}
+	app.cleanup = append(app.cleanup, queueDB.Close)
+	jobs, err := queue.New(database, queueDB, log)
+	if err != nil {
+		app.Close()
+		return nil, err
+	}
+
 	// Domain services.
 	profiles := profile.New(database.Queries, rdb)
 	pubsub := profile.NewPubSub(rdb, log)
@@ -84,15 +100,12 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	}
 	authMW := auth.NewMiddleware(verifier, profiles, mockEnabled)
 
-	// Queue.
-	queueClient := queue.NewClient(rdb.Raw())
-	app.cleanup = append(app.cleanup, func() { _ = queueClient.Close() })
-	worker := queue.NewWorker(rdb.Raw(), log)
-	if err := worker.Start(); err != nil {
+	// Workers. Registered after the database, so they stop before it closes.
+	if err := jobs.Start(ctx); err != nil {
 		app.Close()
 		return nil, err
 	}
-	app.cleanup = append(app.cleanup, worker.Stop)
+	app.cleanup = append(app.cleanup, jobs.Stop)
 
 	// i18n.
 	translator, err := appi18n.New(log)
@@ -113,7 +126,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		Profiles: profiles,
 		Admin:    profile.NewAdmin(database.Queries, profile.DBTx(database), profiles),
 		PubSub:   pubsub,
-		Queue:    queueClient,
+		Queue:    jobs,
 		JobQuota: rdb.Limiter(config.TestJobsPerMinute, time.Minute),
 		I18n:     translator,
 		Files:    uploadSvc,
@@ -203,7 +216,7 @@ func devLinks(cfg *config.Config) []devtools.Link {
 		{Title: "Readiness", Desc: "DB and Redis decide it; heap is shown, not judged (liveness: /livez)", URL: "/readyz", Icon: "♥"},
 		{Title: "pgweb (DB browser)", Desc: "Browse Postgres tables — Prisma Studio analog", URL: localhostURL(cfg.DBStudioPort), Icon: "⛁"},
 		{Title: "RedisInsight", Desc: "Inspect Redis keys & streams", URL: localhostURL(cfg.RedisStudioPort), Icon: "⚡"},
-		{Title: "Asynqmon (queue dashboard)", Desc: "Background jobs — Bull Board analog", URL: localhostURL(cfg.AsynqmonPort), Icon: "⚙"},
+		{Title: "River UI (queue dashboard)", Desc: "Background jobs — Bull Board analog", URL: localhostURL(cfg.RiverUIPort), Icon: "⚙"},
 		{Title: "Garage Web UI (S3 browser)", Desc: "Browse buckets & uploaded files", URL: localhostURL(cfg.S3StudioPort), Icon: "☁"},
 	}
 }

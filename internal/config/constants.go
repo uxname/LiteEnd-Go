@@ -66,6 +66,10 @@ const (
 	// Auth dev pages (/dev, /playground, /docs, /openapi.yaml).
 	DevPagesRateLimit = 20
 
+	// QueueDBPoolMax is the size of the job queue's own pool, per copy: one
+	// connection listens for new jobs, the rest serve River and the handlers.
+	QueueDBPoolMax = 5
+
 	// TestJobMessageMaxLen bounds an addTestJob message (it becomes queue data).
 	TestJobMessageMaxLen = 512
 	// TestJobsPerMinute is each user's addTestJob budget.

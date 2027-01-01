@@ -41,7 +41,7 @@ func New(ctx context.Context, cfg *config.Config) (*Client, error) {
 	return &Client{rdb: rdb}, nil
 }
 
-// Raw exposes the underlying client (e.g. for asynq or pub/sub).
+// Raw exposes the underlying client (e.g. for pub/sub).
 func (c *Client) Raw() *redis.Client { return c.rdb }
 
 // Close shuts down the client.

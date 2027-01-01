@@ -38,7 +38,8 @@ explicitly.
   and use **testcontainers-go** (real Postgres, Redis and Garage for S3). They run
   sequentially (shared DB). Run with `task test:integration` (needs Docker).
 - `queue`, `redis` and `db` need a live server: the integration suite covers them
-  against real Postgres and Redis.
+  against real Postgres and Redis. A queue test that starts its own workers takes its own
+  database (`emptyDB`), or the app's workers take its jobs.
 
 ## Coverage
 

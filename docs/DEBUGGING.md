@@ -25,9 +25,9 @@ Key log lines (the `msg` field):
 | `upload_error` | rejected or failed upload | `status`, `reason` (the client-facing message), `error` (the real cause), `request_id` |
 | `db_query_slow` | query over `config.DBSlowQueryThreshold` | `sql`, `duration_ms`, `request_id` |
 | `db_query_failed` | query returned an error | `sql`, `duration_ms`, `error`, `request_id` |
-| `job_started` / `job_finished` | each background job | `type`, `task_id`, `request_id`, `duration_ms`, `ok` |
-| `job_panic` | panic inside a job | `type`, `task_id`, `panic`, `stack` |
-| `job_failed` | job returned an error | `type`, `task_id`, `request_id`, `attempt`, `max_retry`, `error` |
+| `job_started` / `job_finished` | each background job | `type`, `job_id`, `request_id`, `duration_ms`, `ok` |
+| `job_panic` | panic inside a job | `type`, `job_id`, `request_id`, `attempt`, `max_attempts`, `panic`, `stack` |
+| `job_failed` | job returned an error | `type`, `job_id`, `request_id`, `attempt`, `max_attempts`, `error` |
 
 **`level=ERROR` is the incident feed**: it selects what is our fault and nothing
 else. What each level means:
@@ -37,8 +37,8 @@ else. What each level means:
 (and `user_id` once authenticated), added by `middleware.ContextLogger` and
 `auth` and read via `logger.From(ctx)`. So domain logs (`profile created`,
 `files uploaded`, …) tie back to the request that caused them — and so do
-background jobs, whose `request_id` travels in the task payload and is put back
-on the log by `queue.Worker.jobLogger`.
+background jobs, whose `request_id` is kept in the job's metadata and put back
+on the log by the `jobContext` middleware of `internal/queue`.
 
 Text the client chose (path, method, operation name, its own GraphQL errors) is cut to
 512 bytes, and any other text but a stack to 4 KB (`internal/logger`), because an error
@@ -106,7 +106,7 @@ docker compose logs --no-log-prefix app | jq -c 'select(.msg=="http_request")' |
 | Upload answers 500; `upload_error` has `error: "read storage region for …"` | The link signer could not reach the storage to learn its region. It asks through `S3_ENDPOINT` (the internal address) on the first upload after a start — so this is `S3_ENDPOINT` pointing somewhere unreachable, or the storage being down, not a problem with `S3_PUBLIC_BASE_URL`. |
 | Upload answers 500; `upload_error` has `reason: "Failed to save metadata"` | Read the `error` field on that line — it names the real cause, either the object storage or Postgres | Storage down locally (`task setup` / `task start:dev` start it, but a manual `docker compose stop garage` or a crash leaves it off): `docker compose up -d garage garage-init`. Otherwise check `S3_ENDPOINT` — that is the address **the app** connects to, not the public `S3_PUBLIC_BASE_URL`. Atomicity is per file: the files committed before the failure keep both their object and their row, and the one that failed leaves neither. |
 | Upload succeeds but the returned link 404s in the browser | `S3_PUBLIC_BASE_URL` wrong | It must be the prefix **the browser** resolves; the URL is that value + `/` + the object key. In `private` mode it is exactly `<public S3 API address>/<bucket>`; in `public` mode it is the address that serves the bucket (the dev Garage: `http://localhost:3902`, no path). |
-| Background job “did nothing” | Job failed/panicked silently | Look for `job_failed` / `job_panic` by `type`/`task_id`; inspect queue state in Asynqmon (`:5300`). To find the request that enqueued it, filter by the job line's `request_id`. |
+| Background job “did nothing” | Job failed/panicked silently | Look for `job_failed` / `job_panic` by `type`/`job_id`; inspect the job in River UI (`:5300`) or `SELECT * FROM river_job WHERE id = <job_id>`. To find the request that enqueued it, filter by the job line's `request_id`. |
 
 ## Quick reference
 
@@ -115,7 +115,7 @@ docker compose logs --no-log-prefix app | jq -c 'select(.msg=="http_request")' |
 - Readiness: `curl localhost:4000/readyz` → per-dependency status, 503 if one is
   unusable — this is what a reverse proxy should gate traffic on.
 - GraphQL IDE: `/playground` (Basic-Auth, dev login `admin`/`admin`).
-- Dashboards (Basic-Auth): pgweb `:5100`, RedisInsight `:5200`, Asynqmon `:5300`, Garage Web UI `:5400`.
+- Dashboards (Basic-Auth): pgweb `:5100`, RedisInsight `:5200`, River UI `:5300`, Garage Web UI `:5400`.
 - Schema (source of truth): `internal/graph/schema.graphqls` (every field documented).
 
 ## Going to production: deeper observability (not built in)
@@ -129,7 +129,7 @@ the stack and, in `CONNECT.md`, the exact wiring for this backend:
   three panic sites (`graphql_panic`, `panic_recovered`, `job_panic`); DSN-gated, so
   a no-op when unset.
 - **Traces and metrics** → OpenObserve via OpenTelemetry (HTTP → resolver → DB/queue;
-  the trace context rides in job payloads next to `request_id`).
+  the trace context rides in job metadata next to `request_id`).
 - **Logs** → OpenObserve, collected from stdout as they are today — no code change.
 - **Product events** → Rybbit, sent server-side for signups and other business events.
 

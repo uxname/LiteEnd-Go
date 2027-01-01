@@ -95,7 +95,7 @@ services:
       # Host ports of the dashboards — rendered as links on /dev.
       DB_STUDIO_PORT: ${DB_STUDIO_PORT:-5100}
       REDIS_STUDIO_PORT: ${REDIS_STUDIO_PORT:-5200}
-      ASYNQMON_PORT: ${ASYNQMON_PORT:-5300}
+      RIVERUI_PORT: ${RIVERUI_PORT:-5300}
       S3_STUDIO_PORT: ${S3_STUDIO_PORT:-5400}
       ADMIN_USER: ${ADMIN_USER:-admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
@@ -312,22 +312,29 @@ services:
       redis:
         condition: service_healthy
 
-  # Asynqmon: queue dashboard (Bull Board analog).
-  asynqmon:
-    image: hibiken/asynqmon:0.7.2@sha256:ac80bcffd2f9da20d15a8512fc96287e91e13558ad8718df367f0a0e0d0eda81
+  # River UI: queue dashboard. It reads River's tables, which the app creates on
+  # its first start; until then the container restarts. Its own login
+  # (RIVER_BASIC_AUTH_*) stays off: the auth proxy below is the one door.
+  riverui:
+    image: ghcr.io/riverqueue/riverui:0.23.1@sha256:ccaf29b225e995212dae641d6765f5225ba333fbc2af6187760035e6cb9c4a5d
     <<: *common-restart-policy
     # Static Go binary that writes nothing — safe under any numeric non-root uid.
     user: "65532:65532"
     deploy:
       <<: *small-resources
-    command:
-      - "--redis-addr=redis:${REDIS_PORT:-6379}"
-      - "--redis-password=${REDIS_PASSWORD:-redis}"
+    environment:
+      # PG* variables, not a URL: a password with #, / or @ breaks the URL.
+      PGHOST: db
+      PGPORT: ${DATABASE_PORT:-5432}
+      PGUSER: ${DATABASE_USER:-postgres}
+      PGPASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD}
+      PGDATABASE: ${DATABASE_NAME:-postgres}
+      PGSSLMODE: disable
     networks:
       - liteend-net
     logging: *common-logging
     depends_on:
-      redis:
+      db:
         condition: service_healthy
 
   # Garage Web UI: bucket and object browser, keys, cluster state. It drives
@@ -384,7 +391,7 @@ services:
     ports:
       - "127.0.0.1:${DB_STUDIO_PORT:-5100}:8081"
       - "127.0.0.1:${REDIS_STUDIO_PORT:-5200}:8082"
-      - "127.0.0.1:${ASYNQMON_PORT:-5300}:8083"
+      - "127.0.0.1:${RIVERUI_PORT:-5300}:8083"
       - "127.0.0.1:${S3_STUDIO_PORT:-5400}:8084"
     networks:
       - liteend-net
@@ -392,7 +399,7 @@ services:
     depends_on:
       - db_studio
       - redis_studio
-      - asynqmon
+      - riverui
       - s3_studio
 
 networks:

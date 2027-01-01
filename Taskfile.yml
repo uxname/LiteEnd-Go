@@ -219,6 +219,23 @@ tasks:
     cmds:
       - go tool github.com/pressly/goose/v3/cmd/goose -dir db/migrations create {{.name}} sql
 
+  migration:river:
+    desc: "Write the goose migration for a River schema version (usage: task migration:river version=9)"
+    requires:
+      vars: [version]
+    cmds:
+      # The SQL comes from River's own CLI, at the version go.mod pins.
+      - |
+        set -e
+        river() { go run "github.com/riverqueue/river/cmd/river@$(go list -m github.com/riverqueue/river | cut -d' ' -f2)" migrate-get --line main --version {{.version}} "$1"; }
+        up=$(river --up)
+        down=$(river --down)
+        last=$(ls db/migrations | tail -1 | cut -d_ -f1 | sed 's/^0*//')
+        out=db/migrations/$(printf '%05d' $((last + 1)))_river_v{{.version}}.sql
+        printf '%s\n' '-- +goose Up' '-- +goose StatementBegin' "$up" '-- +goose StatementEnd' '' \
+          '-- +goose Down' '-- +goose StatementBegin' "$down" '-- +goose StatementEnd' > "$out"
+        echo "wrote $out"
+
   # ==========================================================================
   # Build and ship
   # ==========================================================================

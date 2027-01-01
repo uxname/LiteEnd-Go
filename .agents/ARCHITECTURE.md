@@ -78,8 +78,8 @@ GraphQL is closed by default ([ADR-0008](../docs/adr/0008-permissions-in-code-an
 
 In request scope log via `logger.From(ctx)` (carries `request_id` + `user_id`, set
 by `middleware.ContextLogger` and `auth`). Background jobs get the same treatment
-from `queue.Worker.jobLogger` (`type`, `task_id`, and the `request_id` that
-enqueued the job, carried in the payload). For lifecycle code use the injected
+from the `jobContext` middleware of `internal/queue` (`type`, `job_id`, and the
+`request_id` that enqueued the job, carried in the job's metadata). For lifecycle code use the injected
 `*slog.Logger`.
 
 **Panics are recovered in two different places.** `middleware.Recoverer` catches
@@ -108,13 +108,12 @@ promise the event arrives.
   is the same state the missed event announced. Design the client so a refetch
   is always enough — never accumulate UI state from a stream of events.
 - **An event that must not be lost is not a subscription's job.** Put it on the
-  Asynq task queue (`internal/queue`), which keeps it in Redis, retries, and
+  River job queue (`internal/queue`), which keeps it in Postgres, retries, and
   survives a restart of the process that was supposed to handle it. Sending an
   email, charging a card, syncing an external system: queue, not subscription.
-  Two limits remain. A crash of **Redis** can lose the last second of jobs even with
-  the settings `docs/DEPLOY.md` (meta-repo) asks for, so write what matters to
-  Postgres first and enqueue from there. And a job may run **twice**, so its handler
-  must tolerate a repeat.
+  Enqueue it in the same transaction as the data it belongs to, and neither exists
+  without the other. A job may still run **twice**, so its handler must tolerate a
+  repeat.
 - **An event goes to the channel of the one who should hear it.** Profile events
   are published to `profile:updated:<profile id>`, and a subscription listens to
   its owner's channel only. One shared channel means Redis delivers every event
@@ -125,6 +124,37 @@ promise the event arrives.
   ([ADR-0004](../docs/adr/0004-websocket-is-budgeted-like-http.md)).
 - **The per-socket cap needs nothing from a new subscription**: `limitSubscriptions`
   in `internal/graph/handler.go` counts every subscription operation.
+
+## Background jobs
+
+`internal/queue` runs jobs on [River](https://riverqueue.com/docs): a job is a row of
+`river_job` in Postgres. A job runs **at least once**, so a handler must tolerate a repeat.
+
+**A new job**: an args type with `Kind()` and a worker, registered in `queue.New`. Copy
+`TestJobArgs` and its worker (`queue.go`).
+
+- The request id and the job log lines come from the middleware: nothing to add to the args.
+- The args are stored and shown in River UI: no secrets in them.
+- **Data plus job**: write both in one `db.InTx` and enqueue with `InsertTx`. Neither then exists without the other.
+- **Time limit**: a job's `ctx` is cancelled after `jobTimeout` (1 min). Longer work sets
+  its own, and nothing else changes:
+
+  ```go
+  func (*reportWorker) Timeout(*river.Job[ReportArgs]) time.Duration { return 20 * time.Minute }
+  ```
+
+- Handlers respect `ctx` (no uncancellable sleeps) and return its error. On shutdown a
+  job gets 8 s, then the cancel; it runs again without losing an attempt.
+- **A lost process** (crash, kill) leaves its job `running`. It is retried after
+  `RescueAfter` (the default timeout + 30 s), or after the worker's own `Timeout` if that
+  is longer. The crash costs one attempt.
+- Handlers use the queue's own database pool (`own` in `queue.New`), not the requests'.
+- A domain package that enqueues declares the narrow interface it needs
+  (`type Enqueuer interface { … }`); `internal/app` wires it to the queue.
+
+**Upgrading River**: if `TestRiverMigrationsAreUpToDate` fails, run
+`task migration:river version=<n>` for each new version and commit the files. Never edit
+them. Do not use River's own `migrate-up`: goose owns the schema.
 
 ## How to add things
 
@@ -168,27 +198,14 @@ promise the event arrives.
   `task gen` → use `database.Queries.<Name>`.
 - **A new enum/array column** → add a migration; if it's an enum, register its type
   in `internal/db/enums.go` so pgx can decode arrays.
-- **A background job** → define a task type + handler in `internal/queue`, register it
-  in `Worker.Start`. Handlers respect `ctx` (no uncancellable sleeps). It ends on the
-  job's deadline or a cancel, **not on shutdown**: asynq waits 8 s, then re-queues the job
-  and leaves the handler to be killed with the process. The payload
-  carries `request_id`, or the job's log lines cannot be joined to the request.
-  - When the handler needs a domain package that also enqueues, avoid the import cycle
-    the usual way: the domain package declares the narrow interface it needs
-    (`type Enqueuer interface { … }`), `queue` implements it and imports the domain,
-    and `internal/app` wires the two.
-  - A **scheduled** job: every copy of the app would run its own scheduler, so each
-    task it enqueues needs a fixed `asynq.TaskID` per run (or `asynq.Unique`), or it
-    runs once per copy.
+- **A background job** → [Background jobs](#background-jobs).
 - **An external service** (server code calling someone's API) → copy `billing` from
   `internal/httpclient/example_test.go` into a package of its own: the consumer declares
   the interface, `internal/app` builds one client per service, URL and key come from config.
   Never `http.Get` or your own `http.Client`; no GraphQL field or request takes the URL.
   `Path` is logged, so no secrets or personal data in it. A write gets an `IdempotencyKey`
   only if the service honours it. `TrustedHosts` is for a service in your own network.
-  The request id is forwarded from the request's context; a queue job's context does not
-  hold it, so set it there:
-  `context.WithValue(ctx, middleware.RequestIDKey, payload.RequestID)` (chi).
+  The request id is forwarded from the context, in a request and in a job handler alike.
   Why: [ADR-0007](../docs/adr/0007-external-calls-go-through-one-client.md).
 - **An env variable** → `internal/config/config.go` → `.env.example` → `environment:` of
   **both** compose files (`TestEnvIsWiredEverywhere` fails otherwise). A required one gets

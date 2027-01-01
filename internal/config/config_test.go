@@ -385,7 +385,7 @@ func TestDevComposeHostPortsAreOverridable(t *testing.T) {
 // container on a host without a .env, and the default silently applies.
 func TestEnvIsWiredEverywhere(t *testing.T) {
 	t.Parallel()
-	devOnly := []string{"DB_STUDIO_PORT", "REDIS_STUDIO_PORT", "ASYNQMON_PORT", "S3_STUDIO_PORT"} // dashboard links
+	devOnly := []string{"DB_STUDIO_PORT", "REDIS_STUDIO_PORT", "RIVERUI_PORT", "S3_STUDIO_PORT"} // dashboard links
 	for file, line := range map[string]string{
 		".env.example":            `(?m)^%s=`,
 		"docker-compose.yml":      `(?m)^      %s: `,
