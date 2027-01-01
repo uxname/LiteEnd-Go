@@ -74,17 +74,30 @@ func accessChange(
 		return nil, badInput("id is not a profile id")
 	}
 	p, err := change(actor.ID, int32(target))
-	switch {
-	case errors.Is(err, profile.ErrProfileNotFound):
-		return nil, ClientError(err.Error(), "NOT_FOUND", http.StatusNotFound)
-	case errors.Is(err, profile.ErrLastManager):
-		return nil, ClientError(err.Error(), "LAST_ADMIN", http.StatusConflict)
-	case errors.Is(err, profile.ErrSelfBlock):
-		return nil, ClientError(err.Error(), "SELF_BLOCK", http.StatusConflict)
-	case err != nil:
-		return nil, err
+	if err != nil {
+		return nil, refusal(err)
 	}
 	return adminProfile(p), nil
+}
+
+// refusal turns an expected domain error into its client error; any other error
+// comes back as is. The client gets the sentinel's own text, never err.Error():
+// the layers below wrap it for the log ("transaction: …").
+func refusal(err error) error {
+	for _, r := range []struct {
+		sentinel error
+		code     string
+		status   int
+	}{
+		{profile.ErrProfileNotFound, "NOT_FOUND", http.StatusNotFound},
+		{profile.ErrLastManager, "LAST_ADMIN", http.StatusConflict},
+		{profile.ErrSelfBlock, "SELF_BLOCK", http.StatusConflict},
+	} {
+		if errors.Is(err, r.sentinel) {
+			return ClientError(r.sentinel.Error(), r.code, r.status)
+		}
+	}
+	return err
 }
 
 func timeOrNil(t pgtype.Timestamptz) *time.Time {

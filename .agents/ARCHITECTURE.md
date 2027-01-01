@@ -63,9 +63,10 @@ GraphQL is closed by default ([ADR-0008](../docs/adr/0008-permissions-in-code-an
   `wrapcheck` requires wrapping third-party errors.
 - Use sentinel errors for expected outcomes (`profile.ErrProfileNotFound`,
   `upload.ErrDisallowedMime`) instead of returning `nil, nil`.
-- A resolver turns an expected domain error into a client error itself:
-  `errors.Is(err, note.ErrNotFound)` → `ClientError("note not found", "NOT_FOUND", 404)`.
-  Anything that reaches the presenter without a code is logged as our fault and
+- A resolver turns an expected domain error into a client error itself: add its line
+  to `refusal` (`internal/graph/resolver/profile_list.go`) and `return nil, refusal(err)`.
+  The message is the sentinel's or a literal, never `err.Error()`, which carries the
+  wrapping of the layers below. Anything that reaches the presenter without a code is logged as our fault and
   answered as a 500.
 - GraphQL errors are shaped by `internal/graph/errors.go` (adds `code`,
   `statusCode`, `requestId`). REST errors go through `internal/httperr` — that is

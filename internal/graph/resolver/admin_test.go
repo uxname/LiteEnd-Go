@@ -3,6 +3,7 @@ package resolver_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -63,6 +64,11 @@ func TestAccessMutations_Refusals(t *testing.T) {
 		_, err = r.Mutation().BlockProfile(adminCtx(), "7")
 		require.Equal(t, want, errorCode(t, err))
 	}
+	// The layers below wrap errors for the log; the client gets the refusal only.
+	_, err = listResolver(&fakeAdmin{err: fmt.Errorf("transaction: %w", profile.ErrLastManager)}).
+		Mutation().BlockProfile(adminCtx(), "7")
+	require.EqualError(t, err, "input: "+profile.ErrLastManager.Error())
+	require.Equal(t, "LAST_ADMIN", errorCode(t, err))
 	boom := errors.New("db down")
 	_, err = listResolver(&fakeAdmin{err: boom}).Mutation().UnblockProfile(adminCtx(), "7")
 	require.ErrorIs(t, err, boom, "an unexpected error stays ours")
