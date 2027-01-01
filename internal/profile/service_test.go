@@ -26,6 +26,8 @@ type fakeQuerier struct {
 	nextID  int32
 	creates int
 	updates int
+
+	accessWrites int
 }
 
 func newFakeQuerier() *fakeQuerier {
@@ -73,6 +75,20 @@ func (f *fakeQuerier) UpdateProfile(_ context.Context, arg sqlc.UpdateProfilePar
 		}
 	}
 	return sqlc.UpdateProfileRow{}, pgx.ErrNoRows
+}
+
+func (f *fakeQuerier) SetProfileAccess(_ context.Context, arg sqlc.SetProfileAccessParams) (sqlc.Profile, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.accessWrites++
+	for sub, p := range f.bySub {
+		if p.ID == arg.ID {
+			p.Roles = arg.Roles
+			f.bySub[sub] = p
+			return p, nil
+		}
+	}
+	return sqlc.Profile{}, pgx.ErrNoRows
 }
 
 func (f *fakeQuerier) CountProfiles(_ context.Context) (int64, error) {
@@ -230,6 +246,25 @@ func TestFindOrCreateMockUser_HasAdminRole(t *testing.T) {
 	require.Contains(t, p.Roles, sqlc.ProfileRoleADMIN)
 	require.Contains(t, p.Roles, sqlc.ProfileRoleUSER)
 	require.Nil(t, p.AvatarUrl) // nothing is forced: upload and removal work as for a real user
+}
+
+// What an administrator list reads is the row, so the mock user's roles must be in it.
+func TestFindOrCreateMockUser_StoresTheRoles(t *testing.T) {
+	t.Parallel()
+	svc, q, c := newService()
+	ctx := context.Background()
+	p, err := svc.FindOrCreateMockUser(ctx)
+	require.NoError(t, err)
+
+	stored, err := q.GetProfileByOIDCSub(ctx, MockSub)
+	require.NoError(t, err)
+	require.Equal(t, p.Roles, stored.Roles)
+	require.Contains(t, stored.Roles, sqlc.ProfileRoleADMIN)
+	require.Empty(t, c.data[config.ProfileCacheKeyPrefix+MockSub], "a cached copy with the old roles is dropped")
+
+	_, err = svc.FindOrCreateMockUser(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, q.accessWrites, "roles already stored are not written again")
 }
 
 func TestCount(t *testing.T) {

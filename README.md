@@ -177,7 +177,7 @@ Run `task --list` to see them all. The ones you'll use most:
 ## How you log in (dev vs real)
 
 - **Dev (default):** `OIDC_MOCK_ENABLED=true`. You're automatically a fake user
-  with `USER` and `ADMIN` roles — no token needed. Header `x-mock-sub: alice` makes you
+  with `USER` and `ADMIN` roles (stored on its profile) — no token needed. Header `x-mock-sub: alice` makes you
   another person **only if that profile exists**; otherwise you silently stay the
   default admin. Create it once (role `USER`), e.g. in pgweb:
   `INSERT INTO profiles (oidc_sub) VALUES ('alice');`

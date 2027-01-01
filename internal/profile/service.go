@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -31,6 +32,8 @@ type Querier interface {
 	CreateProfile(ctx context.Context, oidcSub string) (sqlc.Profile, error)
 	UpdateProfile(ctx context.Context, arg sqlc.UpdateProfileParams) (sqlc.UpdateProfileRow, error)
 	CountProfiles(ctx context.Context) (int64, error)
+	// SetProfileAccess is used for the development mock user only.
+	SetProfileAccess(ctx context.Context, arg sqlc.SetProfileAccessParams) (sqlc.Profile, error)
 }
 
 // Cache is the caching behaviour the service needs (satisfied by redis.Client).
@@ -109,9 +112,10 @@ func (s *Service) FindBySub(ctx context.Context, sub string) (*sqlc.Profile, err
 	return &p, nil
 }
 
-// FindOrCreateMockUser returns the default mock admin user, creating it once.
-// It always normalises roles to [USER, ADMIN]. The avatar is whatever is stored,
-// so upload and removal behave as they do for a real user.
+// FindOrCreateMockUser returns the default mock admin user, creating it once, and
+// stores [USER, ADMIN] on it: lists and the last-administrator guard read the
+// row. Only development calls it (auth.Middleware with mock auth on). The avatar
+// is whatever is stored, so upload and removal behave as they do for a real user.
 func (s *Service) FindOrCreateMockUser(ctx context.Context) (sqlc.Profile, error) {
 	p, err := s.q.GetProfileByOIDCSub(ctx, MockSub)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -122,9 +126,18 @@ func (s *Service) FindOrCreateMockUser(ctx context.Context) (sqlc.Profile, error
 	} else if err != nil {
 		return sqlc.Profile{}, fmt.Errorf("get mock user: %w", err)
 	}
-	// Note: mock roles [USER, ADMIN] are applied at the auth layer (in-memory)
-	// so we don't need a dedicated roles-update query; ensure the roles here.
-	p.Roles = []sqlc.ProfileRole{sqlc.ProfileRoleUSER, sqlc.ProfileRoleADMIN}
+	if slices.Contains(p.Roles, sqlc.ProfileRoleUSER) && slices.Contains(p.Roles, sqlc.ProfileRoleADMIN) {
+		return p, nil
+	}
+	p, err = s.q.SetProfileAccess(ctx, sqlc.SetProfileAccessParams{
+		ID:      p.ID,
+		Roles:   []sqlc.ProfileRole{sqlc.ProfileRoleUSER, sqlc.ProfileRoleADMIN},
+		Blocked: p.BlockedAt.Valid,
+	})
+	if err != nil {
+		return sqlc.Profile{}, fmt.Errorf("set mock user roles: %w", err)
+	}
+	s.expire(ctx, MockSub)
 	return p, nil
 }
 
