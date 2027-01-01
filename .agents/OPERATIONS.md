@@ -2,16 +2,24 @@
 
 ## Auth is mandatory on every admin surface
 
-- An external dashboard (pgweb, RedisInsight, River UI, Garage Web UI) is reachable
+- An external dashboard (pgweb, RedisInsight, River UI) is reachable
   only as a site in the `Caddyfile`, served by the Basic-Auth proxy `admin_proxy`
   (`docker-compose.yml`); the dashboard's own service lists no `ports:`. A new
   dashboard follows the same pattern.
 - The app's own dev pages (`/dev`, `/playground`, `/docs`, `/openapi.yaml`) are
   wrapped with `middleware.BasicAuth` using `ADMIN_USER` / `ADMIN_PASSWORD`.
-- Garage's **admin API** (`[admin]`, port 3903) is on in `docker-compose.yml` only, for the
-  Garage Web UI. Its port is **never published**, and `GARAGE_ADMIN_TOKEN` falls back to a
-  fake dev value. That token reads every S3 secret key — set a real one
-  (`openssl rand -base64 32`) before that Garage is reachable from anything but loopback.
+- Garage's admin API is off, and with it the web UI built into Garage (that UI cannot list
+  objects anyway). To look inside the dev storage, list the
+  buckets with the CLI in its container, then the objects through the S3 API (the CLI cannot list
+  objects; export the two key variables with their `.env` values first, and use your bucket and
+  port if you changed them):
+
+  ```sh
+  docker compose exec garage /garage bucket list
+  curl -fsS --aws-sigv4 aws:amz:garage:s3 \
+    --user "$S3_ACCESS_KEY_ID:$S3_SECRET_ACCESS_KEY" \
+    'http://localhost:3900/uploads?list-type=2'
+  ```
 
 The dev pages ship in production, so there `ADMIN_PASSWORD` is mandatory: the app
 refuses to boot on the `admin` default. They also have their own budget of
