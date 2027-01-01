@@ -95,6 +95,8 @@ func TestProduction_NeverGrantsTheMockUserARole(t *testing.T) {
 	}
 	require.Equal(t, "{USER}", storedMockRoles(t, database))
 
+	require.Contains(t, postGraphQL(t, srv.URL, "{ __schema { types { name } } }", nil), "INTROSPECTION_DISABLED")
+
 	t.Setenv("OIDC_MOCK_ENABLED", "true")
 	_, err := config.Load()
 	require.ErrorContains(t, err, "OIDC_MOCK_ENABLED")

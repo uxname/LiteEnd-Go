@@ -2,11 +2,13 @@ package graph
 
 import (
 	"context"
+	"net/http"
 	"strings"
 
 	"github.com/99designs/gqlgen/graphql"
 
 	"github.com/uxname/liteend-go/internal/auth"
+	"github.com/uxname/liteend-go/internal/graph/resolver"
 	"github.com/uxname/liteend-go/internal/logger"
 )
 
@@ -64,8 +66,12 @@ func enforceAccess(rules map[string]access) graphql.FieldMiddleware {
 		default:
 			return next(ctx)
 		}
-		// Introspection has its own switch: it is off in production.
+		// Introspection has its own switch: it is off in production. Refused here,
+		// or gqlgen's own error would be answered and logged as our fault.
 		if strings.HasPrefix(fc.Field.Name, "__") {
+			if graphql.HasOperationContext(ctx) && graphql.GetOperationContext(ctx).DisableIntrospection {
+				return nil, resolver.ClientError("introspection is disabled", "INTROSPECTION_DISABLED", http.StatusForbidden)
+			}
 			return next(ctx)
 		}
 		if err := authorize(ctx, rules, fc.Object+"."+fc.Field.Name); err != nil {

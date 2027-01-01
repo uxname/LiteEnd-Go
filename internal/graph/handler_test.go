@@ -215,3 +215,25 @@ func TestHandler_DenseQueryRejectedBeforeValidation(t *testing.T) {
 	require.Contains(t, rec.Body.String(), `"QUERY_TOO_COMPLEX"`)
 	require.Less(t, time.Since(start), 500*time.Millisecond)
 }
+
+// With introspection off, asking for the schema is refused by name, not a crash of ours.
+func TestIntrospection_RefusedInProduction(t *testing.T) {
+	t.Parallel()
+	post := func(isProd bool, query string) string {
+		h := NewHandler(&resolver.Resolver{}, auth.NewMiddleware(nil, nil, false), nil, isProd, nil)
+		body, err := json.Marshal(map[string]string{"query": query})
+		require.NoError(t, err)
+		req := httptest.NewRequest(http.MethodPost, "/graphql", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Body.String()
+	}
+	for _, query := range []string{`{ __schema { types { name } } }`, `{ __type(name: "Query") { name } }`} {
+		refused := post(true, query)
+		require.Contains(t, refused, `"INTROSPECTION_DISABLED"`, query)
+		require.Contains(t, refused, "introspection is disabled", query)
+		require.NotContains(t, post(false, query), `"errors"`, query)
+	}
+	require.Contains(t, post(true, `{ __typename }`), `"__typename":"Query"`)
+}
