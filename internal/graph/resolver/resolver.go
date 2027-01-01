@@ -75,9 +75,16 @@ type Translator interface {
 	Translate(ctx context.Context, key string, args map[string]string) string
 }
 
+// ProfileAdmin is what an administrator does to other people's profiles.
+type ProfileAdmin interface {
+	List(ctx context.Context, p profile.ListParams) ([]profile.Listed, error)
+	Count(ctx context.Context, f profile.Filter) (int64, error)
+}
+
 // Resolver is the root resolver holding all dependencies.
 type Resolver struct {
 	Profiles ProfileService
+	Admin    ProfileAdmin
 	PubSub   ProfilePubSub
 	Queue    Enqueuer
 	// JobQuota is the per-user budget for addTestJob (nil: unlimited, tests).

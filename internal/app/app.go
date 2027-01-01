@@ -111,6 +111,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 
 	res := &resolver.Resolver{
 		Profiles: profiles,
+		Admin:    profile.NewAdmin(database.Queries),
 		PubSub:   pubsub,
 		Queue:    queueClient,
 		JobQuota: rdb.Limiter(config.TestJobsPerMinute, time.Minute),

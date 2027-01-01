@@ -40,7 +40,7 @@ When you add an `internal/*` package, place it in the right component in
 The authenticated user lives in `context.Context` (`auth.WithUser` /
 `auth.UserFromContext`). **Roles come from the DB profile, not the token.**
 
-GraphQL is closed by default ([ADR-0007](../docs/adr/0007-permissions-in-code-and-graphql-closed-by-default.md)):
+GraphQL is closed by default ([ADR-0008](../docs/adr/0008-permissions-in-code-and-graphql-closed-by-default.md)):
 
 - **A new Query, Mutation or Subscription field** gets a line in `fieldAccess`
   (`internal/graph/access.go`): `public`, `signedIn` or `needs(auth.Permission…)`.
@@ -132,26 +132,38 @@ promise the event arrives.
   field, enum value and input a `"description"` — the schema is self-documenting and
   the descriptions surface in the playground and to agents) → `task gen` →
   implement the resolver stub in `internal/graph/resolver/`.
-- **A list field** (one that returns a *set* of entities — a collection that grows,
-  not a fixed enum/scalar array) → cursor pagination only, in the Relay-connection
-  shape: `things(first: Int, after: String): ThingConnection!`, with
-  `edges { node cursor }` and `pageInfo { hasNextPage endCursor }`. Never an
-  `offset`/`page` argument — rows shift under inserts, so numbered pages skip or repeat
-  entries. The `cursor` (and `endCursor`) is the last row's sort key — for the
-  `SERIAL` ids here, the `id` itself, opaque-encoded — and the client passes it back as
-  `after`. On the DB side that means keyset, not `OFFSET`:
-  `WHERE id > $after ORDER BY id LIMIT $first`. `first` defaults to 20, and more than
-  100 (or less than 1) is refused with `BAD_USER_INPUT`: the complexity limit counts
-  fields, not rows, so nothing else stops `first: 1000000`.
+- **A list field** (a set of entities that grows, not a fixed enum or scalar array
+  such as `Profile.roles`) → paged, never unbounded
+  ([ADR-0009](../docs/adr/0009-lists-are-cursor-or-numbered-pages.md)). Pick by what the
+  screen needs:
 
-  ```graphql
-  type ThingConnection { edges: [ThingEdge!]!, pageInfo: PageInfo! }
-  type ThingEdge { node: Thing!, cursor: String! }
-  type PageInfo { hasNextPage: Boolean!, endCursor: String }
-  ```
+  | | `things(first, after)`: cursor | `thingPage(page, pageSize)`: numbered |
+  |---|---|---|
+  | For | feeds, "load more", anything that grows while read | admin tables: a total, "go to page 7" |
+  | Rows added while paging | nothing skipped or repeated | pages shift: rows repeat or go missing |
+  | Cost | the same for every page | reads and discards every earlier row, plus a `count(*)` |
 
-  The rule applies from the first list field you add. A fixed array of enums or scalars
-  (like `Profile.roles`) is not a collection and this rule does not apply to it.
+  A total is a `count(*)` over every matching row, on every page request: cheap up to
+  some 100k rows, then slow. Past that, drop the total (use the cursor) or cache it.
+  One list may offer both, as profiles do; add only the one a screen asks for.
+
+  **Copy the profiles list**, one piece per layer:
+  1. `db/queries/profile_list.sql`: ascending and descending, ordered by
+     `(sort_key, id)`; the count repeats the filters.
+  2. `internal/profile/admin.go`: `ListParams`, `Filter`, and the search text escaped
+     for `ILIKE`.
+  3. `internal/graph/schema.graphqls`: sort fields are an enum (no column name ever
+     comes from the client), a filter input, the connection and/or page types.
+  4. `internal/graph/resolver/paging.go` is shared, use it as it is: `limitPage`
+     (default 20, 1 to 100, else `BAD_USER_INPUT`), `pageNumber`, `cursor`, `cutPage`.
+     The resolvers to copy are `Profiles` and `ProfilePage`.
+  5. A line per field in `internal/graph/access.go`.
+  6. Tests: `internal/graph/resolver/lists_test.go` (limits, cursor) and
+     `test/lists_test.go` (no gaps or repeats with equal sort keys, literal search).
+
+  Give a list of people its own type with only what the screen shows (`AdminProfile`),
+  not the full entity. The search variable must be named `search`: the operation log
+  redacts that key.
 - **A DB query** → add it to `db/queries/*.sql` with a `-- name:` annotation →
   `task gen` → use `database.Queries.<Name>`.
 - **A new enum/array column** → add a migration; if it's an enum, register its type

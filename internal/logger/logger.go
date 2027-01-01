@@ -18,6 +18,7 @@ var sensitiveKeys = map[string]struct{}{ //nolint:gochecknoglobals // static red
 	"credentials":   {},
 	"cookie":        {},
 	"sig":           {},
+	"search":        {}, // free text about people: a list's search variable
 }
 
 // Redacted is the placeholder substituted for sensitive values in logs.

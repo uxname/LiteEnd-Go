@@ -40,11 +40,42 @@ type DirectiveRoot struct {
 }
 
 type ComplexityRoot struct {
+	AdminProfile struct {
+		BlockedAt   func(childComplexity int) int
+		CreatedAt   func(childComplexity int) int
+		DisplayName func(childComplexity int) int
+		ID          func(childComplexity int) int
+		OidcSub     func(childComplexity int) int
+		Roles       func(childComplexity int) int
+	}
+
+	AdminProfileConnection struct {
+		Edges    func(childComplexity int) int
+		PageInfo func(childComplexity int) int
+	}
+
+	AdminProfileEdge struct {
+		Cursor func(childComplexity int) int
+		Node   func(childComplexity int) int
+	}
+
+	AdminProfilePage struct {
+		Items    func(childComplexity int) int
+		Page     func(childComplexity int) int
+		PageSize func(childComplexity int) int
+		Total    func(childComplexity int) int
+	}
+
 	Mutation struct {
 		AddTestJob    func(childComplexity int, message string) int
 		Echo          func(childComplexity int, text string) int
 		RemoveAvatar  func(childComplexity int) int
 		UpdateProfile func(childComplexity int, input model.ProfileUpdateInput) int
+	}
+
+	PageInfo struct {
+		EndCursor   func(childComplexity int) int
+		HasNextPage func(childComplexity int) int
 	}
 
 	Profile struct {
@@ -63,6 +94,8 @@ type ComplexityRoot struct {
 		Debug           func(childComplexity int) int
 		Echo            func(childComplexity int, text string) int
 		Me              func(childComplexity int) int
+		ProfilePage     func(childComplexity int, page *int, pageSize *int, filter *model.ProfileFilter, orderBy *model.ProfileOrder) int
+		Profiles        func(childComplexity int, first *int, after *string, filter *model.ProfileFilter, orderBy *model.ProfileOrder) int
 		TestTranslation func(childComplexity int, username string) int
 	}
 
@@ -82,6 +115,8 @@ type MutationResolver interface {
 	Echo(ctx context.Context, text string) (string, error)
 }
 type QueryResolver interface {
+	Profiles(ctx context.Context, first *int, after *string, filter *model.ProfileFilter, orderBy *model.ProfileOrder) (*model.AdminProfileConnection, error)
+	ProfilePage(ctx context.Context, page *int, pageSize *int, filter *model.ProfileFilter, orderBy *model.ProfileOrder) (*model.AdminProfilePage, error)
 	Me(ctx context.Context) (*model.Profile, error)
 	TestTranslation(ctx context.Context, username string) (string, error)
 	Echo(ctx context.Context, text string) (string, error)
@@ -108,6 +143,94 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 	ec := newExecutionContext(nil, e, nil)
 	_ = ec
 	switch typeName + "." + field {
+
+	case "AdminProfile.blockedAt":
+		if e.ComplexityRoot.AdminProfile.BlockedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfile.BlockedAt(childComplexity), true
+	case "AdminProfile.createdAt":
+		if e.ComplexityRoot.AdminProfile.CreatedAt == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfile.CreatedAt(childComplexity), true
+	case "AdminProfile.displayName":
+		if e.ComplexityRoot.AdminProfile.DisplayName == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfile.DisplayName(childComplexity), true
+	case "AdminProfile.id":
+		if e.ComplexityRoot.AdminProfile.ID == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfile.ID(childComplexity), true
+	case "AdminProfile.oidcSub":
+		if e.ComplexityRoot.AdminProfile.OidcSub == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfile.OidcSub(childComplexity), true
+	case "AdminProfile.roles":
+		if e.ComplexityRoot.AdminProfile.Roles == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfile.Roles(childComplexity), true
+
+	case "AdminProfileConnection.edges":
+		if e.ComplexityRoot.AdminProfileConnection.Edges == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfileConnection.Edges(childComplexity), true
+	case "AdminProfileConnection.pageInfo":
+		if e.ComplexityRoot.AdminProfileConnection.PageInfo == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfileConnection.PageInfo(childComplexity), true
+
+	case "AdminProfileEdge.cursor":
+		if e.ComplexityRoot.AdminProfileEdge.Cursor == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfileEdge.Cursor(childComplexity), true
+	case "AdminProfileEdge.node":
+		if e.ComplexityRoot.AdminProfileEdge.Node == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfileEdge.Node(childComplexity), true
+
+	case "AdminProfilePage.items":
+		if e.ComplexityRoot.AdminProfilePage.Items == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfilePage.Items(childComplexity), true
+	case "AdminProfilePage.page":
+		if e.ComplexityRoot.AdminProfilePage.Page == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfilePage.Page(childComplexity), true
+	case "AdminProfilePage.pageSize":
+		if e.ComplexityRoot.AdminProfilePage.PageSize == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfilePage.PageSize(childComplexity), true
+	case "AdminProfilePage.total":
+		if e.ComplexityRoot.AdminProfilePage.Total == nil {
+			break
+		}
+
+		return e.ComplexityRoot.AdminProfilePage.Total(childComplexity), true
 
 	case "Mutation.addTestJob":
 		if e.ComplexityRoot.Mutation.AddTestJob == nil {
@@ -148,6 +271,19 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Mutation.UpdateProfile(childComplexity, args["input"].(model.ProfileUpdateInput)), true
+
+	case "PageInfo.endCursor":
+		if e.ComplexityRoot.PageInfo.EndCursor == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PageInfo.EndCursor(childComplexity), true
+	case "PageInfo.hasNextPage":
+		if e.ComplexityRoot.PageInfo.HasNextPage == nil {
+			break
+		}
+
+		return e.ComplexityRoot.PageInfo.HasNextPage(childComplexity), true
 
 	case "Profile.avatarUrl":
 		if e.ComplexityRoot.Profile.AvatarURL == nil {
@@ -228,6 +364,28 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Query.Me(childComplexity), true
+	case "Query.profilePage":
+		if e.ComplexityRoot.Query.ProfilePage == nil {
+			break
+		}
+
+		args, err := ec.field_Query_profilePage_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.ProfilePage(childComplexity, args["page"].(*int), args["pageSize"].(*int), args["filter"].(*model.ProfileFilter), args["orderBy"].(*model.ProfileOrder)), true
+	case "Query.profiles":
+		if e.ComplexityRoot.Query.Profiles == nil {
+			break
+		}
+
+		args, err := ec.field_Query_profiles_args(ctx, rawArgs)
+		if err != nil {
+			return 0, false
+		}
+
+		return e.ComplexityRoot.Query.Profiles(childComplexity, args["first"].(*int), args["after"].(*string), args["filter"].(*model.ProfileFilter), args["orderBy"].(*model.ProfileOrder)), true
 	case "Query.testTranslation":
 		if e.ComplexityRoot.Query.TestTranslation == nil {
 			break
@@ -256,6 +414,8 @@ func (e *executableSchema) Exec(ctx context.Context) graphql.ResponseHandler {
 	ec := newExecutionContext(opCtx, e, make(chan graphql.DeferredResult))
 	inputUnmarshalers := func() *graphql.InputUnmarshalerIndex {
 		return graphql.NewInputUnmarshalerIndex(
+			graphql.NewInputUnmarshaler("ProfileFilter", ec.unmarshalInputProfileFilter),
+			graphql.NewInputUnmarshaler("ProfileOrder", ec.unmarshalInputProfileOrder),
 			graphql.NewInputUnmarshaler("ProfileUpdateInput", ec.unmarshalInputProfileUpdateInput),
 		)
 	}
@@ -409,7 +569,115 @@ input ProfileUpdateInput {
   bio: String
 }
 
+"Which way a list is sorted."
+enum SortDirection {
+  "Smallest first: oldest, or A to Z."
+  ASC
+  "Largest first: newest, or Z to A."
+  DESC
+}
+
+"What a list of profiles can be sorted by."
+enum ProfileSortField {
+  "When the profile was created."
+  CREATED_AT
+  "Display name, ignoring case; profiles without one sort as an empty name."
+  DISPLAY_NAME
+}
+
+"The order of a list of profiles; equal values are ordered by id."
+input ProfileOrder {
+  "What to sort by."
+  field: ProfileSortField!
+  "Which way."
+  direction: SortDirection!
+}
+
+"Narrows a list of profiles; every field given must match."
+input ProfileFilter {
+  "Part of the display name or OIDC subject, ignoring case. At most 100 characters."
+  search: String
+  "Only profiles holding this role."
+  role: ProfileRole
+}
+
+"A profile as an administrator sees it: who it is and what it may do, nothing else."
+type AdminProfile {
+  "Unique profile identifier."
+  id: ID!
+  "When the profile was first created."
+  createdAt: DateTime!
+  "OIDC subject, which identifies the person at the identity server."
+  oidcSub: String!
+  "Human-readable display name, if set."
+  displayName: String
+  "Roles granted to this profile."
+  roles: [ProfileRole!]!
+  "Since when the person is blocked; null means not blocked."
+  blockedAt: DateTime
+}
+
+"Where a cursor page ends."
+type PageInfo {
+  "Whether more entries follow."
+  hasNextPage: Boolean!
+  "Pass as after to get the entries that follow; null for an empty page."
+  endCursor: String
+}
+
+"One entry of a cursor page."
+type AdminProfileEdge {
+  "The profile."
+  node: AdminProfile!
+  "This entry's place in the order."
+  cursor: String!
+}
+
+"A cursor page of profiles."
+type AdminProfileConnection {
+  "Entries, in order."
+  edges: [AdminProfileEdge!]!
+  "Where the page ends."
+  pageInfo: PageInfo!
+}
+
+"A numbered page of profiles."
+type AdminProfilePage {
+  "Entries, in order."
+  items: [AdminProfile!]!
+  "How many profiles match the filter, on all pages."
+  total: Int!
+  "Which page this is, from 1."
+  page: Int!
+  "How many entries a page holds."
+  pageSize: Int!
+}
+
 type Query {
+  "Profiles, load-more style (needs PROFILES_VIEW)"
+  profiles(
+    "Page size, 1 to 100; 20 when left out."
+    first: Int
+    "endCursor of the previous page; keep the same orderBy and filter."
+    after: String
+    "Which profiles."
+    filter: ProfileFilter
+    "Newest first when left out."
+    orderBy: ProfileOrder
+  ): AdminProfileConnection!
+
+  "Profiles as numbered pages with a total (needs PROFILES_VIEW)"
+  profilePage(
+    "Page number from 1; 1 when left out."
+    page: Int
+    "Page size, 1 to 100; 20 when left out."
+    pageSize: Int
+    "Which profiles."
+    filter: ProfileFilter
+    "Newest first when left out."
+    orderBy: ProfileOrder
+  ): AdminProfilePage!
+
   "Get the currently authenticated profile"
   me: Profile!
 
@@ -448,6 +716,68 @@ var parsedSchema = gqlparser.MustLoadSchema(sources...)
 // childFields_* functions provide shared child field context lookups.
 // Each function is generated once per unique object type, deduplicating the
 // switch statements that were previously inlined in every fieldContext_* function.
+
+func (ec *executionContext) childFields_AdminProfile(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "id":
+		return ec.fieldContext_AdminProfile_id(ctx, field)
+	case "createdAt":
+		return ec.fieldContext_AdminProfile_createdAt(ctx, field)
+	case "oidcSub":
+		return ec.fieldContext_AdminProfile_oidcSub(ctx, field)
+	case "displayName":
+		return ec.fieldContext_AdminProfile_displayName(ctx, field)
+	case "roles":
+		return ec.fieldContext_AdminProfile_roles(ctx, field)
+	case "blockedAt":
+		return ec.fieldContext_AdminProfile_blockedAt(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type AdminProfile", field.Name)
+}
+
+func (ec *executionContext) childFields_AdminProfileConnection(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "edges":
+		return ec.fieldContext_AdminProfileConnection_edges(ctx, field)
+	case "pageInfo":
+		return ec.fieldContext_AdminProfileConnection_pageInfo(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type AdminProfileConnection", field.Name)
+}
+
+func (ec *executionContext) childFields_AdminProfileEdge(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "node":
+		return ec.fieldContext_AdminProfileEdge_node(ctx, field)
+	case "cursor":
+		return ec.fieldContext_AdminProfileEdge_cursor(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type AdminProfileEdge", field.Name)
+}
+
+func (ec *executionContext) childFields_AdminProfilePage(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "items":
+		return ec.fieldContext_AdminProfilePage_items(ctx, field)
+	case "total":
+		return ec.fieldContext_AdminProfilePage_total(ctx, field)
+	case "page":
+		return ec.fieldContext_AdminProfilePage_page(ctx, field)
+	case "pageSize":
+		return ec.fieldContext_AdminProfilePage_pageSize(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type AdminProfilePage", field.Name)
+}
+
+func (ec *executionContext) childFields_PageInfo(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+	switch field.Name {
+	case "hasNextPage":
+		return ec.fieldContext_PageInfo_hasNextPage(ctx, field)
+	case "endCursor":
+		return ec.fieldContext_PageInfo_endCursor(ctx, field)
+	}
+	return nil, fmt.Errorf("no field named %q was found under type PageInfo", field.Name)
+}
 
 func (ec *executionContext) childFields_Profile(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
 	switch field.Name {
@@ -659,6 +989,82 @@ func (ec *executionContext) field_Query_echo_args(ctx context.Context, rawArgs m
 	return args, nil
 }
 
+func (ec *executionContext) field_Query_profilePage_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "page",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["page"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "pageSize",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["pageSize"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "filter",
+		func(ctx context.Context, v any) (*model.ProfileFilter, error) {
+			return ec.unmarshalOProfileFilter2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐProfileFilter(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["filter"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "orderBy",
+		func(ctx context.Context, v any) (*model.ProfileOrder, error) {
+			return ec.unmarshalOProfileOrder2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐProfileOrder(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["orderBy"] = arg3
+	return args, nil
+}
+
+func (ec *executionContext) field_Query_profiles_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
+	var err error
+	args := map[string]any{}
+	arg0, err := graphql.ProcessArgField(ctx, rawArgs, "first",
+		func(ctx context.Context, v any) (*int, error) {
+			return ec.unmarshalOInt2ᚖint(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["first"] = arg0
+	arg1, err := graphql.ProcessArgField(ctx, rawArgs, "after",
+		func(ctx context.Context, v any) (*string, error) {
+			return ec.unmarshalOString2ᚖstring(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["after"] = arg1
+	arg2, err := graphql.ProcessArgField(ctx, rawArgs, "filter",
+		func(ctx context.Context, v any) (*model.ProfileFilter, error) {
+			return ec.unmarshalOProfileFilter2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐProfileFilter(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["filter"] = arg2
+	arg3, err := graphql.ProcessArgField(ctx, rawArgs, "orderBy",
+		func(ctx context.Context, v any) (*model.ProfileOrder, error) {
+			return ec.unmarshalOProfileOrder2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐProfileOrder(ctx, v)
+		})
+	if err != nil {
+		return nil, err
+	}
+	args["orderBy"] = arg3
+	return args, nil
+}
+
 func (ec *executionContext) field_Query_testTranslation_args(ctx context.Context, rawArgs map[string]any) (map[string]any, error) {
 	var err error
 	args := map[string]any{}
@@ -746,6 +1152,364 @@ func (ec *executionContext) field___Type_inputFields_args(ctx context.Context, r
 // endregion ***************************** args.gotpl *****************************
 
 // region    **************************** field.gotpl *****************************
+
+func (ec *executionContext) _AdminProfile_id(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfile_id(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.ID, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNID2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfile_id(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AdminProfile", field, false, false, "ID")
+}
+
+func (ec *executionContext) _AdminProfile_createdAt(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfile_createdAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.CreatedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v time.Time) graphql.Marshaler {
+			return ec.marshalNDateTime2timeᚐTime(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfile_createdAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AdminProfile", field, false, false, "DateTime")
+}
+
+func (ec *executionContext) _AdminProfile_oidcSub(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfile_oidcSub(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.OidcSub, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfile_oidcSub(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AdminProfile", field, false, false, "String")
+}
+
+func (ec *executionContext) _AdminProfile_displayName(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfile_displayName(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.DisplayName, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfile_displayName(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AdminProfile", field, false, false, "String")
+}
+
+func (ec *executionContext) _AdminProfile_roles(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfile_roles(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Roles, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []sqlc.ProfileRole) graphql.Marshaler {
+			return ec.marshalNProfileRole2ᚕgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋdbᚋsqlcᚐProfileRoleᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfile_roles(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AdminProfile", field, false, false, "ProfileRole")
+}
+
+func (ec *executionContext) _AdminProfile_blockedAt(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfile_blockedAt(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.BlockedAt, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *time.Time) graphql.Marshaler {
+			return ec.marshalODateTime2ᚖtimeᚐTime(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfile_blockedAt(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AdminProfile", field, false, false, "DateTime")
+}
+
+func (ec *executionContext) _AdminProfileConnection_edges(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfileConnection) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfileConnection_edges(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Edges, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []model.AdminProfileEdge) graphql.Marshaler {
+			return ec.marshalNAdminProfileEdge2ᚕgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfileEdgeᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfileConnection_edges(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "AdminProfileConnection",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AdminProfileEdge(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _AdminProfileConnection_pageInfo(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfileConnection) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfileConnection_pageInfo(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.PageInfo, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.PageInfo) graphql.Marshaler {
+			return ec.marshalNPageInfo2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐPageInfo(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfileConnection_pageInfo(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "AdminProfileConnection",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_PageInfo(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _AdminProfileEdge_node(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfileEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfileEdge_node(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Node, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.AdminProfile) graphql.Marshaler {
+			return ec.marshalNAdminProfile2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfile(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfileEdge_node(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "AdminProfileEdge",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AdminProfile(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _AdminProfileEdge_cursor(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfileEdge) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfileEdge_cursor(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Cursor, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v string) graphql.Marshaler {
+			return ec.marshalNString2string(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfileEdge_cursor(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AdminProfileEdge", field, false, false, "String")
+}
+
+func (ec *executionContext) _AdminProfilePage_items(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfilePage) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfilePage_items(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Items, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []model.AdminProfile) graphql.Marshaler {
+			return ec.marshalNAdminProfile2ᚕgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfileᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfilePage_items(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "AdminProfilePage",
+		Field:      field,
+		IsMethod:   false,
+		IsResolver: false,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AdminProfile(ctx, field)
+		},
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _AdminProfilePage_total(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfilePage) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfilePage_total(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Total, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfilePage_total(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AdminProfilePage", field, false, false, "Int")
+}
+
+func (ec *executionContext) _AdminProfilePage_page(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfilePage) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfilePage_page(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Page, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfilePage_page(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AdminProfilePage", field, false, false, "Int")
+}
+
+func (ec *executionContext) _AdminProfilePage_pageSize(ctx context.Context, field graphql.CollectedField, obj *model.AdminProfilePage) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_AdminProfilePage_pageSize(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.PageSize, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v int) graphql.Marshaler {
+			return ec.marshalNInt2int(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_AdminProfilePage_pageSize(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("AdminProfilePage", field, false, false, "Int")
+}
 
 func (ec *executionContext) _Mutation_updateProfile(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
 	return graphql.ResolveField(
@@ -909,6 +1673,52 @@ func (ec *executionContext) fieldContext_Mutation_echo(ctx context.Context, fiel
 		return fc, err
 	}
 	return fc, nil
+}
+
+func (ec *executionContext) _PageInfo_hasNextPage(ctx context.Context, field graphql.CollectedField, obj *model.PageInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PageInfo_hasNextPage(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.HasNextPage, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v bool) graphql.Marshaler {
+			return ec.marshalNBoolean2bool(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_PageInfo_hasNextPage(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PageInfo", field, false, false, "Boolean")
+}
+
+func (ec *executionContext) _PageInfo_endCursor(ctx context.Context, field graphql.CollectedField, obj *model.PageInfo) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_PageInfo_endCursor(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.EndCursor, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *string) graphql.Marshaler {
+			return ec.marshalOString2ᚖstring(ctx, selections, v)
+		},
+		true,
+		false,
+	)
+}
+func (ec *executionContext) fieldContext_PageInfo_endCursor(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("PageInfo", field, false, false, "String")
 }
 
 func (ec *executionContext) _Profile_id(ctx context.Context, field graphql.CollectedField, obj *model.Profile) (ret graphql.Marshaler) {
@@ -1116,6 +1926,94 @@ func (ec *executionContext) _Profile_bio(ctx context.Context, field graphql.Coll
 }
 func (ec *executionContext) fieldContext_Profile_bio(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("Profile", field, false, false, "String")
+}
+
+func (ec *executionContext) _Query_profiles(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_profiles(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().Profiles(ctx, fc.Args["first"].(*int), fc.Args["after"].(*string), fc.Args["filter"].(*model.ProfileFilter), fc.Args["orderBy"].(*model.ProfileOrder))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.AdminProfileConnection) graphql.Marshaler {
+			return ec.marshalNAdminProfileConnection2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfileConnection(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_profiles(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AdminProfileConnection(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_profiles_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
+}
+
+func (ec *executionContext) _Query_profilePage(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Query_profilePage(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			fc := graphql.GetFieldContext(ctx)
+			return ec.Resolvers.Query().ProfilePage(ctx, fc.Args["page"].(*int), fc.Args["pageSize"].(*int), fc.Args["filter"].(*model.ProfileFilter), fc.Args["orderBy"].(*model.ProfileOrder))
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v *model.AdminProfilePage) graphql.Marshaler {
+			return ec.marshalNAdminProfilePage2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfilePage(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Query_profilePage(ctx context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	fc = &graphql.FieldContext{
+		Object:     "Query",
+		Field:      field,
+		IsMethod:   true,
+		IsResolver: true,
+		Child: func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.childFields_AdminProfilePage(ctx, field)
+		},
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = ec.Recover(ctx, r)
+			ec.Error(ctx, err)
+		}
+	}()
+	ctx = graphql.WithFieldContext(ctx, fc)
+	if fc.Args, err = ec.field_Query_profilePage_args(ctx, field.ArgumentMap(ec.Variables)); err != nil {
+		ec.Error(ctx, err)
+		return fc, err
+	}
+	return fc, nil
 }
 
 func (ec *executionContext) _Query_me(ctx context.Context, field graphql.CollectedField) (ret graphql.Marshaler) {
@@ -2442,6 +3340,104 @@ func (ec *executionContext) fieldContext___Type_isOneOf(_ context.Context, field
 
 // region    **************************** input.gotpl *****************************
 
+func (ec *executionContext) unmarshalInputProfileFilter(ctx context.Context, obj any) (model.ProfileFilter, error) {
+	var it model.ProfileFilter
+	if obj == nil {
+		return it, nil
+	}
+
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"search", "role"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "search":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("search"))
+			data, err := ec.unmarshalOString2ᚖstring(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Search = data
+		case "role":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("role"))
+			data, err := ec.unmarshalOProfileRole2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋdbᚋsqlcᚐProfileRole(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Role = data
+		}
+	}
+	return it, nil
+}
+
+// UnmarshalProfileFilter unmarshals raw into the ProfileFilter input type, using the
+// unmarshaler bound to ctx's request. Call it from a resolver to decode an input
+// object that was not passed as a field argument.
+//
+// ctx must come from a gqlgen request; outside one there is no unmarshaler to use
+// and the returned error says so.
+func UnmarshalProfileFilter(ctx context.Context, raw any) (model.ProfileFilter, error) {
+	var out model.ProfileFilter
+	err := graphql.UnmarshalNamedInputFromContext(ctx, "ProfileFilter", raw, &out)
+	return out, err
+}
+
+func (ec *executionContext) unmarshalInputProfileOrder(ctx context.Context, obj any) (model.ProfileOrder, error) {
+	var it model.ProfileOrder
+	if obj == nil {
+		return it, nil
+	}
+
+	asMap := map[string]any{}
+	for k, v := range obj.(map[string]any) {
+		asMap[k] = v
+	}
+
+	fieldsInOrder := [...]string{"field", "direction"}
+	for _, k := range fieldsInOrder {
+		v, ok := asMap[k]
+		if !ok {
+			continue
+		}
+		switch k {
+		case "field":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("field"))
+			data, err := ec.unmarshalNProfileSortField2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐProfileSortField(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Field = data
+		case "direction":
+			ctx := graphql.WithPathContext(ctx, graphql.NewPathWithField("direction"))
+			data, err := ec.unmarshalNSortDirection2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐSortDirection(ctx, v)
+			if err != nil {
+				return it, err
+			}
+			it.Direction = data
+		}
+	}
+	return it, nil
+}
+
+// UnmarshalProfileOrder unmarshals raw into the ProfileOrder input type, using the
+// unmarshaler bound to ctx's request. Call it from a resolver to decode an input
+// object that was not passed as a field argument.
+//
+// ctx must come from a gqlgen request; outside one there is no unmarshaler to use
+// and the returned error says so.
+func UnmarshalProfileOrder(ctx context.Context, raw any) (model.ProfileOrder, error) {
+	var out model.ProfileOrder
+	err := graphql.UnmarshalNamedInputFromContext(ctx, "ProfileOrder", raw, &out)
+	return out, err
+}
+
 func (ec *executionContext) unmarshalInputProfileUpdateInput(ctx context.Context, obj any) (model.ProfileUpdateInput, error) {
 	var it model.ProfileUpdateInput
 	if obj == nil {
@@ -2506,6 +3502,188 @@ func UnmarshalProfileUpdateInput(ctx context.Context, raw any) (model.ProfileUpd
 
 // region    **************************** object.gotpl ****************************
 
+var adminProfileImplementors = []string{"AdminProfile"}
+
+func (ec *executionContext) _AdminProfile(ctx context.Context, sel ast.SelectionSet, obj *model.AdminProfile) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, adminProfileImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("AdminProfile")
+		case "id":
+			out.Values[i] = ec._AdminProfile_id(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "createdAt":
+			out.Values[i] = ec._AdminProfile_createdAt(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "oidcSub":
+			out.Values[i] = ec._AdminProfile_oidcSub(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "displayName":
+			out.Values[i] = ec._AdminProfile_displayName(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		case "roles":
+			out.Values[i] = ec._AdminProfile_roles(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "blockedAt":
+			out.Values[i] = ec._AdminProfile_blockedAt(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var adminProfileConnectionImplementors = []string{"AdminProfileConnection"}
+
+func (ec *executionContext) _AdminProfileConnection(ctx context.Context, sel ast.SelectionSet, obj *model.AdminProfileConnection) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, adminProfileConnectionImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("AdminProfileConnection")
+		case "edges":
+			out.Values[i] = ec._AdminProfileConnection_edges(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "pageInfo":
+			out.Values[i] = ec._AdminProfileConnection_pageInfo(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var adminProfileEdgeImplementors = []string{"AdminProfileEdge"}
+
+func (ec *executionContext) _AdminProfileEdge(ctx context.Context, sel ast.SelectionSet, obj *model.AdminProfileEdge) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, adminProfileEdgeImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("AdminProfileEdge")
+		case "node":
+			out.Values[i] = ec._AdminProfileEdge_node(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "cursor":
+			out.Values[i] = ec._AdminProfileEdge_cursor(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var adminProfilePageImplementors = []string{"AdminProfilePage"}
+
+func (ec *executionContext) _AdminProfilePage(ctx context.Context, sel ast.SelectionSet, obj *model.AdminProfilePage) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, adminProfilePageImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("AdminProfilePage")
+		case "items":
+			out.Values[i] = ec._AdminProfilePage_items(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "total":
+			out.Values[i] = ec._AdminProfilePage_total(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "page":
+			out.Values[i] = ec._AdminProfilePage_page(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "pageSize":
+			out.Values[i] = ec._AdminProfilePage_pageSize(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
 var mutationImplementors = []string{"Mutation"}
 
 func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet) graphql.Marshaler {
@@ -2551,6 +3729,44 @@ func (ec *executionContext) _Mutation(ctx context.Context, sel ast.SelectionSet)
 				return ec._Mutation_echo(ctx, field)
 			})
 			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		default:
+			panic("unknown field " + strconv.Quote(field.Name))
+		}
+	}
+	out.Dispatch(ctx)
+	if out.Invalids > 0 {
+		return graphql.Null
+	}
+
+	if n := len(deferred.Defers); n > 0 {
+		atomic.AddInt32(&ec.Deferred, int32(min(n, math.MaxInt32)))
+		ec.ProcessDeferredGroup(deferred)
+	}
+
+	return out
+}
+
+var pageInfoImplementors = []string{"PageInfo"}
+
+func (ec *executionContext) _PageInfo(ctx context.Context, sel ast.SelectionSet, obj *model.PageInfo) graphql.Marshaler {
+	fields := graphql.CollectFields(ec.OperationContext, sel, pageInfoImplementors)
+
+	out := graphql.NewFieldSet(fields)
+	deferred := graphql.NewDeferredGroup(ctx)
+	for i, field := range fields {
+		switch field.Name {
+		case "__typename":
+			out.Values[i] = graphql.MarshalString("PageInfo")
+		case "hasNextPage":
+			out.Values[i] = ec._PageInfo_hasNextPage(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
+		case "endCursor":
+			out.Values[i] = ec._PageInfo_endCursor(ctx, field, obj)
+			if out.Values[i] == graphql.RequiredNull {
 				out.Invalids++
 			}
 		default:
@@ -2662,6 +3878,18 @@ func (ec *executionContext) _Query(ctx context.Context, sel ast.SelectionSet) gr
 		switch field.Name {
 		case "__typename":
 			out.Values[i] = graphql.MarshalString("Query")
+		case "profiles":
+			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
+				true, true,
+				func(ctx context.Context) graphql.Marshaler {
+					return ec._Query_profiles(ctx, field)
+				})
+		case "profilePage":
+			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
+				true, true,
+				func(ctx context.Context) graphql.Marshaler {
+					return ec._Query_profilePage(ctx, field)
+				})
 		case "me":
 			out.ResolveRootConcurrently(innerCtx, ec.OperationContext, i,
 				true, true,
@@ -3099,6 +4327,70 @@ func (ec *executionContext) ___Type(ctx context.Context, sel ast.SelectionSet, o
 
 // region    ***************************** type.gotpl *****************************
 
+func (ec *executionContext) marshalNAdminProfile2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfile(ctx context.Context, sel ast.SelectionSet, v model.AdminProfile) graphql.Marshaler {
+	return ec._AdminProfile(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNAdminProfile2ᚕgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfileᚄ(ctx context.Context, sel ast.SelectionSet, v []model.AdminProfile) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNAdminProfile2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfile(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNAdminProfile2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfile(ctx context.Context, sel ast.SelectionSet, v *model.AdminProfile) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "AdminProfile!")
+		return graphql.Null
+	}
+	return ec._AdminProfile(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNAdminProfileConnection2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfileConnection(ctx context.Context, sel ast.SelectionSet, v *model.AdminProfileConnection) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "AdminProfileConnection!")
+		return graphql.Null
+	}
+	return ec._AdminProfileConnection(ctx, sel, v)
+}
+
+func (ec *executionContext) marshalNAdminProfileEdge2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfileEdge(ctx context.Context, sel ast.SelectionSet, v model.AdminProfileEdge) graphql.Marshaler {
+	return ec._AdminProfileEdge(ctx, sel, &v)
+}
+
+func (ec *executionContext) marshalNAdminProfileEdge2ᚕgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfileEdgeᚄ(ctx context.Context, sel ast.SelectionSet, v []model.AdminProfileEdge) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNAdminProfileEdge2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfileEdge(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
+}
+
+func (ec *executionContext) marshalNAdminProfilePage2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐAdminProfilePage(ctx context.Context, sel ast.SelectionSet, v *model.AdminProfilePage) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "AdminProfilePage!")
+		return graphql.Null
+	}
+	return ec._AdminProfilePage(ctx, sel, v)
+}
+
 func (ec *executionContext) unmarshalNBoolean2bool(ctx context.Context, v any) (bool, error) {
 	res, err := graphql.UnmarshalBoolean(v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -3141,6 +4433,20 @@ func (ec *executionContext) marshalNID2string(ctx context.Context, sel ast.Selec
 	return res
 }
 
+func (ec *executionContext) unmarshalNInt2int(ctx context.Context, v any) (int, error) {
+	res, err := graphql.UnmarshalInt(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNInt2int(ctx context.Context, sel ast.SelectionSet, v int) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalInt(v)
+	if res == graphql.Null {
+		graphql.AddInvalidNullFromMarshaler(ctx, "Int!")
+	}
+	return res
+}
+
 func (ec *executionContext) unmarshalNJSON2map(ctx context.Context, v any) (map[string]any, error) {
 	res, err := graphql.UnmarshalMap(v)
 	return res, graphql.ErrorOnPath(ctx, err)
@@ -3157,6 +4463,14 @@ func (ec *executionContext) marshalNJSON2map(ctx context.Context, sel ast.Select
 		graphql.AddInvalidNullFromMarshaler(ctx, "JSON!")
 	}
 	return res
+}
+
+func (ec *executionContext) marshalNPageInfo2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐPageInfo(ctx context.Context, sel ast.SelectionSet, v *model.PageInfo) graphql.Marshaler {
+	if v == nil {
+		graphql.AddInvalidNullError(ctx, "PageInfo!")
+		return graphql.Null
+	}
+	return ec._PageInfo(ctx, sel, v)
 }
 
 func (ec *executionContext) unmarshalNPermission2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋauthᚐPermission(ctx context.Context, v any) (auth.Permission, error) {
@@ -3257,9 +4571,29 @@ func (ec *executionContext) marshalNProfileRole2ᚕgithubᚗcomᚋuxnameᚋlitee
 	return ret
 }
 
+func (ec *executionContext) unmarshalNProfileSortField2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐProfileSortField(ctx context.Context, v any) (model.ProfileSortField, error) {
+	var res model.ProfileSortField
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNProfileSortField2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐProfileSortField(ctx context.Context, sel ast.SelectionSet, v model.ProfileSortField) graphql.Marshaler {
+	return v
+}
+
 func (ec *executionContext) unmarshalNProfileUpdateInput2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐProfileUpdateInput(ctx context.Context, v any) (model.ProfileUpdateInput, error) {
 	res, err := ec.unmarshalInputProfileUpdateInput(ctx, v)
 	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalNSortDirection2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐSortDirection(ctx context.Context, v any) (model.SortDirection, error) {
+	var res model.SortDirection
+	err := res.UnmarshalGQL(v)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNSortDirection2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐSortDirection(ctx context.Context, sel ast.SelectionSet, v model.SortDirection) graphql.Marshaler {
+	return v
 }
 
 func (ec *executionContext) unmarshalNString2string(ctx context.Context, v any) (string, error) {
@@ -3445,6 +4779,77 @@ func (ec *executionContext) marshalOBoolean2ᚖbool(ctx context.Context, sel ast
 	_ = sel
 	_ = ctx
 	res := graphql.MarshalBoolean(*v)
+	return res
+}
+
+func (ec *executionContext) unmarshalODateTime2ᚖtimeᚐTime(ctx context.Context, v any) (*time.Time, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := graphql.UnmarshalTime(v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalODateTime2ᚖtimeᚐTime(ctx context.Context, sel ast.SelectionSet, v *time.Time) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	_ = sel
+	_ = ctx
+	res := graphql.MarshalTime(*v)
+	return res
+}
+
+func (ec *executionContext) unmarshalOInt2ᚖint(ctx context.Context, v any) (*int, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := graphql.UnmarshalInt(v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOInt2ᚖint(ctx context.Context, sel ast.SelectionSet, v *int) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	_ = sel
+	_ = ctx
+	res := graphql.MarshalInt(*v)
+	return res
+}
+
+func (ec *executionContext) unmarshalOProfileFilter2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐProfileFilter(ctx context.Context, v any) (*model.ProfileFilter, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputProfileFilter(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalOProfileOrder2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐProfileOrder(ctx context.Context, v any) (*model.ProfileOrder, error) {
+	if v == nil {
+		return nil, nil
+	}
+	res, err := ec.unmarshalInputProfileOrder(ctx, v)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) unmarshalOProfileRole2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋdbᚋsqlcᚐProfileRole(ctx context.Context, v any) (*sqlc.ProfileRole, error) {
+	if v == nil {
+		return nil, nil
+	}
+	tmp, err := graphql.UnmarshalString(v)
+	res := sqlc.ProfileRole(tmp)
+	return &res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalOProfileRole2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋdbᚋsqlcᚐProfileRole(ctx context.Context, sel ast.SelectionSet, v *sqlc.ProfileRole) graphql.Marshaler {
+	if v == nil {
+		return graphql.Null
+	}
+	_ = sel
+	_ = ctx
+	res := graphql.MarshalString(string(*v))
 	return res
 }
 

@@ -3,13 +3,69 @@
 package model
 
 import (
+	"bytes"
+	"fmt"
+	"io"
+	"strconv"
 	"time"
 
 	"github.com/uxname/liteend-go/internal/auth"
 	"github.com/uxname/liteend-go/internal/db/sqlc"
 )
 
+// A profile as an administrator sees it: who it is and what it may do, nothing else.
+type AdminProfile struct {
+	// Unique profile identifier.
+	ID string `json:"id"`
+	// When the profile was first created.
+	CreatedAt time.Time `json:"createdAt"`
+	// OIDC subject, which identifies the person at the identity server.
+	OidcSub string `json:"oidcSub"`
+	// Human-readable display name, if set.
+	DisplayName *string `json:"displayName,omitempty"`
+	// Roles granted to this profile.
+	Roles []sqlc.ProfileRole `json:"roles"`
+	// Since when the person is blocked; null means not blocked.
+	BlockedAt *time.Time `json:"blockedAt,omitempty"`
+}
+
+// A cursor page of profiles.
+type AdminProfileConnection struct {
+	// Entries, in order.
+	Edges []AdminProfileEdge `json:"edges"`
+	// Where the page ends.
+	PageInfo *PageInfo `json:"pageInfo"`
+}
+
+// One entry of a cursor page.
+type AdminProfileEdge struct {
+	// The profile.
+	Node *AdminProfile `json:"node"`
+	// This entry's place in the order.
+	Cursor string `json:"cursor"`
+}
+
+// A numbered page of profiles.
+type AdminProfilePage struct {
+	// Entries, in order.
+	Items []AdminProfile `json:"items"`
+	// How many profiles match the filter, on all pages.
+	Total int `json:"total"`
+	// Which page this is, from 1.
+	Page int `json:"page"`
+	// How many entries a page holds.
+	PageSize int `json:"pageSize"`
+}
+
 type Mutation struct {
+}
+
+// Where a cursor page ends.
+type PageInfo struct {
+	// Whether more entries follow.
+	HasNextPage bool `json:"hasNextPage"`
+	// Pass as after to get the entries that follow; null for an empty page.
+	EndCursor *string `json:"endCursor,omitempty"`
 }
 
 // A user profile, created on first login from the OIDC subject.
@@ -34,6 +90,22 @@ type Profile struct {
 	Bio *string `json:"bio,omitempty"`
 }
 
+// Narrows a list of profiles; every field given must match.
+type ProfileFilter struct {
+	// Part of the display name or OIDC subject, ignoring case. At most 100 characters.
+	Search *string `json:"search,omitempty"`
+	// Only profiles holding this role.
+	Role *sqlc.ProfileRole `json:"role,omitempty"`
+}
+
+// The order of a list of profiles; equal values are ordered by id.
+type ProfileOrder struct {
+	// What to sort by.
+	Field ProfileSortField `json:"field"`
+	// Which way.
+	Direction SortDirection `json:"direction"`
+}
+
 // Fields a user may change on their own profile. Omitted fields are left unchanged.
 type ProfileUpdateInput struct {
 	// New avatar image URL.
@@ -48,4 +120,120 @@ type Query struct {
 }
 
 type Subscription struct {
+}
+
+// What a list of profiles can be sorted by.
+type ProfileSortField string
+
+const (
+	// When the profile was created.
+	ProfileSortFieldCreatedAt ProfileSortField = "CREATED_AT"
+	// Display name, ignoring case; profiles without one sort as an empty name.
+	ProfileSortFieldDisplayName ProfileSortField = "DISPLAY_NAME"
+)
+
+var AllProfileSortField = []ProfileSortField{
+	ProfileSortFieldCreatedAt,
+	ProfileSortFieldDisplayName,
+}
+
+func (e ProfileSortField) IsValid() bool {
+	switch e {
+	case ProfileSortFieldCreatedAt, ProfileSortFieldDisplayName:
+		return true
+	}
+	return false
+}
+
+func (e ProfileSortField) String() string {
+	return string(e)
+}
+
+func (e *ProfileSortField) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = ProfileSortField(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid ProfileSortField", str)
+	}
+	return nil
+}
+
+func (e ProfileSortField) MarshalGQL(w io.Writer) {
+	_, _ = fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *ProfileSortField) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e ProfileSortField) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
+}
+
+// Which way a list is sorted.
+type SortDirection string
+
+const (
+	// Smallest first: oldest, or A to Z.
+	SortDirectionAsc SortDirection = "ASC"
+	// Largest first: newest, or Z to A.
+	SortDirectionDesc SortDirection = "DESC"
+)
+
+var AllSortDirection = []SortDirection{
+	SortDirectionAsc,
+	SortDirectionDesc,
+}
+
+func (e SortDirection) IsValid() bool {
+	switch e {
+	case SortDirectionAsc, SortDirectionDesc:
+		return true
+	}
+	return false
+}
+
+func (e SortDirection) String() string {
+	return string(e)
+}
+
+func (e *SortDirection) UnmarshalGQL(v any) error {
+	str, ok := v.(string)
+	if !ok {
+		return fmt.Errorf("enums must be strings")
+	}
+
+	*e = SortDirection(str)
+	if !e.IsValid() {
+		return fmt.Errorf("%s is not a valid SortDirection", str)
+	}
+	return nil
+}
+
+func (e SortDirection) MarshalGQL(w io.Writer) {
+	_, _ = fmt.Fprint(w, strconv.Quote(e.String()))
+}
+
+func (e *SortDirection) UnmarshalJSON(b []byte) error {
+	s, err := strconv.Unquote(string(b))
+	if err != nil {
+		return err
+	}
+	return e.UnmarshalGQL(s)
+}
+
+func (e SortDirection) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	e.MarshalGQL(&buf)
+	return buf.Bytes(), nil
 }

@@ -84,6 +84,71 @@ func (r *mutationResolver) Echo(ctx context.Context, text string) (string, error
 	return text, nil
 }
 
+// Profiles is the resolver for the profiles field.
+func (r *queryResolver) Profiles(ctx context.Context, first *int, after *string, filter *model.ProfileFilter, orderBy *model.ProfileOrder) (*model.AdminProfileConnection, error) {
+	params, order, err := profileListParams(filter, orderBy)
+	if err != nil {
+		return nil, err
+	}
+	size, err := limitPage("first", first)
+	if err != nil {
+		return nil, err
+	}
+	if after != nil {
+		from, err := decodeCursor(*after, order)
+		if err != nil {
+			return nil, err
+		}
+		params.AfterID, params.AfterKey = &from.ID, from.Key
+	}
+	params.Limit = size + 1
+	rows, err := r.Admin.List(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	rows, more := cutPage(rows, size)
+	out := &model.AdminProfileConnection{
+		Edges:    make([]model.AdminProfileEdge, len(rows)),
+		PageInfo: &model.PageInfo{HasNextPage: more},
+	}
+	for i, row := range rows {
+		node := toAdminProfile(row)
+		out.Edges[i] = model.AdminProfileEdge{Node: &node, Cursor: cursor{order, row.SortKey, row.ID}.encode()}
+		out.PageInfo.EndCursor = &out.Edges[i].Cursor
+	}
+	return out, nil
+}
+
+// ProfilePage is the resolver for the profilePage field.
+func (r *queryResolver) ProfilePage(ctx context.Context, page *int, pageSize *int, filter *model.ProfileFilter, orderBy *model.ProfileOrder) (*model.AdminProfilePage, error) {
+	params, _, err := profileListParams(filter, orderBy)
+	if err != nil {
+		return nil, err
+	}
+	size, err := limitPage("pageSize", pageSize)
+	if err != nil {
+		return nil, err
+	}
+	number, offset, err := pageNumber(page, size)
+	if err != nil {
+		return nil, err
+	}
+	params.Limit, params.Offset = size, offset
+	rows, err := r.Admin.List(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	total, err := r.Admin.Count(ctx, params.Filter)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]model.AdminProfile, len(rows))
+	for i, row := range rows {
+		items[i] = toAdminProfile(row)
+	}
+	return &model.AdminProfilePage{Items: items, Total: int(total), Page: number, PageSize: int(size)}, nil
+}
+
 // Me is the resolver for the me field.
 func (r *queryResolver) Me(ctx context.Context) (*model.Profile, error) {
 	user, err := auth.Require(ctx)
@@ -118,7 +183,7 @@ func (r *queryResolver) Debug(ctx context.Context) (map[string]any, error) {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 
-	total, err := r.Profiles.Count(ctx)
+	total, err := r.Resolver.Profiles.Count(ctx) // the profiles query shadows the field name
 	if err != nil {
 		return nil, err
 	}

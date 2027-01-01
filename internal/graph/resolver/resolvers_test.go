@@ -751,3 +751,12 @@ func TestRemoveAvatar(t *testing.T) {
 	require.Error(t, err)
 	require.Empty(t, deleted)
 }
+
+// errorCode is the client-facing code of a resolver's refusal.
+func errorCode(t *testing.T, err error) string {
+	t.Helper()
+	var gqlErr *gqlerror.Error
+	require.ErrorAs(t, err, &gqlErr)
+	code, _ := gqlErr.Extensions["code"].(string)
+	return code
+}

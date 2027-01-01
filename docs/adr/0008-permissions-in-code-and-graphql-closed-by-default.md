@@ -1,4 +1,4 @@
-# ADR 0007: Permissions are a map in code, and GraphQL is closed by default
+# ADR 0008: Permissions are a map in code, and GraphQL is closed by default
 
 - **Date:** 2027-01-01
 - **Status:** accepted

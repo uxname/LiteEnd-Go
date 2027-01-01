@@ -33,13 +33,15 @@ var (
 func needs(p auth.Permission) access { return access{level: levelPermission, permission: p} }
 
 // fieldAccess declares who may call every Query, Mutation and Subscription field:
-// the one place, checked for all of them by enforceAccess (ADR-0007). A field
+// the one place, checked for all of them by enforceAccess (ADR-0008). A field
 // missing here is refused, and TestEveryRootFieldDeclaresItsAccess fails.
 var fieldAccess = map[string]access{ //nolint:gochecknoglobals // static table
 	"Query.me":              signedIn,
 	"Query.testTranslation": needs(auth.PermissionDevTools),
 	"Query.echo":            needs(auth.PermissionDevTools),
 	"Query.debug":           needs(auth.PermissionDevTools),
+	"Query.profiles":        needs(auth.PermissionProfilesView),
+	"Query.profilePage":     needs(auth.PermissionProfilesView),
 
 	"Mutation.updateProfile": signedIn,
 	"Mutation.removeAvatar":  signedIn,

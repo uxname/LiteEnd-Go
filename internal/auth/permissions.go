@@ -9,7 +9,7 @@ import (
 )
 
 // Permission names one thing a caller may do. Code asks for a permission, never
-// for a role (ADR-0007).
+// for a role (ADR-0008).
 type Permission string
 
 const (

@@ -71,6 +71,12 @@ const (
 	// TestJobsPerMinute is each user's addTestJob budget.
 	TestJobsPerMinute = 30
 
+	// PageSizeDefault and PageSizeMax bound one page of any list field.
+	PageSizeDefault = 20
+	PageSizeMax     = 100
+	// ListSearchMaxLen bounds a list's search text, in characters.
+	ListSearchMaxLen = 100
+
 	// Profile field limits (enforced before persistence).
 	ProfileDisplayNameMaxLen = 100
 	ProfileBioMaxLen         = 1000
