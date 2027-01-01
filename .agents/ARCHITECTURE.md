@@ -199,6 +199,10 @@ them. Do not use River's own `migrate-up`: goose owns the schema.
   some 100k rows, then slow. Past that, drop the total (use the cursor) or cache it.
   One list may offer both, as profiles do; add only the one a screen asks for.
 
+  "By creation date" sorts by `id`, given out in creation order, so it needs no index
+  or cursor key of its own. A row imported with an older `created_at` keeps the place
+  of its `id`.
+
   **Copy the profiles list**, one piece per layer:
   1. `db/queries/profile_list.sql`: ascending and descending, ordered by
      `(sort_key, id)`; the count repeats the filters.
