@@ -135,7 +135,8 @@ promise the event arrives.
 
 - The request id and the job log lines come from the middleware: nothing to add to the args.
 - The args are stored and shown in River UI: no secrets in them.
-- **Data plus job**: write both in one `db.InTx` and enqueue with `InsertTx`. Neither then exists without the other.
+- **Data plus job**: write both in one `db.InTx` and enqueue with `InsertTx`
+  (`welcome.go`). Neither then exists without the other.
 - **Time limit**: a job's `ctx` is cancelled after `jobTimeout` (1 min). Longer work sets
   its own, and nothing else changes:
 

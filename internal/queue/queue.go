@@ -80,6 +80,7 @@ type Queue struct {
 func New(api, own *db.DB, log *slog.Logger) (*Queue, error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &testWorker{})
+	river.AddWorker(workers, &welcomeWorker{})
 
 	client, err := river.NewClient(riverpgxv5.New(own.Pool), &river.Config{
 		Queues:                      map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: concurrency}},

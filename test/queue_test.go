@@ -5,6 +5,7 @@ package test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -15,12 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
 
 	rootdb "github.com/uxname/liteend-go/db"
 	"github.com/uxname/liteend-go/internal/config"
 	"github.com/uxname/liteend-go/internal/db"
+	"github.com/uxname/liteend-go/internal/db/sqlc"
 	"github.com/uxname/liteend-go/internal/queue"
 )
 
@@ -64,6 +67,35 @@ func count(t *testing.T, database *db.DB, query string, args ...any) int {
 	var n int
 	require.NoError(t, database.Pool.QueryRow(t.Context(), query, args...).Scan(&n))
 	return n
+}
+
+// A new profile and its welcome job are one transaction.
+func TestProfileAndWelcomeJob_CommitOrRollBackTogether(t *testing.T) {
+	database := migratedDB(t, "welcome_tx")
+	store := newQueue(t, database).ProfileStore()
+	const profiles = "SELECT count(*) FROM profiles"
+	const jobs = "SELECT count(*) FROM river_job WHERE kind = 'welcome'"
+	rollback := errors.New("roll back")
+	create := func(outcome error) error {
+		return database.InTx(t.Context(), func(ctx context.Context, tx pgx.Tx, q *sqlc.Queries) error {
+			_, err := store.CreateProfileTx(ctx, tx, q, "tx-sub")
+			require.NoError(t, err)
+			return outcome
+		})
+	}
+
+	require.ErrorIs(t, create(rollback), rollback)
+	require.Zero(t, count(t, database, profiles))
+	require.Zero(t, count(t, database, jobs))
+
+	require.NoError(t, create(nil))
+	require.Equal(t, 1, count(t, database, profiles))
+	require.Equal(t, 1, count(t, database, jobs))
+
+	// The loser of a first-request race gets the same profile and adds no job.
+	_, err := store.CreateProfile(t.Context(), "tx-sub")
+	require.NoError(t, err)
+	require.Equal(t, 1, count(t, database, jobs))
 }
 
 // The same message from the same user is queued once; another user's is not

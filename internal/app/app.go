@@ -65,7 +65,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 
 	srv := server.New(cfg, log, rdb.Raw())
 
-	// Queue. Its
+	// Queue. Built before the services: creating a profile enqueues a job. Its
 	// workers get a pool of their own, so they cannot starve the requests.
 	queueCfg := *cfg
 	queueCfg.DBPoolMax = config.QueueDBPoolMax
@@ -82,7 +82,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	}
 
 	// Domain services.
-	profiles := profile.New(database.Queries, rdb)
+	profiles := profile.New(jobs.ProfileStore(), rdb)
 	pubsub := profile.NewPubSub(rdb, log)
 	pubsub.Start(ctx)
 	// Registered after Redis, so it runs first: the subscription closes before
