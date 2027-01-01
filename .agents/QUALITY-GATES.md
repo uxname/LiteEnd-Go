@@ -8,7 +8,10 @@ by hand and in the hook.
 
 ## `task check` — pre-commit
 
-Run it by hand before committing. It fails on:
+The commit hook runs it, so do not run it by hand right before a commit; by hand it is for
+checking work you are not committing yet. The first two run one after another, because they
+rewrite files; the rest only read and run side by side, each printing its output as
+one block, and a red one does not stop the others. It fails on:
 
 1. **Stale generated code** (`task gen:check` — sqlc/gqlgen out of sync).
 2. **`go.mod`/`go.sum` not tidy** (`task tidy:check`).

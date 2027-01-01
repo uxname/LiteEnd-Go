@@ -88,11 +88,10 @@ tasks:
     cmds:
       - task: gen:check
       - task: tidy:check
-      - task: compose:check
-      - task: lint
-      - task: arch
-      - task: deadcode
-      - task: secrets
+      # The rest only reads files, so it runs side by side; gen:check and
+      # tidy:check rewrite files and stay alone, above. "group" keeps each
+      # part's output in one block.
+      - '{{.TASK_EXE}} --parallel --output group compose:check lint arch deadcode secrets'
 
   lint:
     desc: Run golangci-lint
