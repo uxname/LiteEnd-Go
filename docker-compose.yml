@@ -1,5 +1,6 @@
 # Project name: without it Compose takes the folder name, and every checkout named
-# "backend" shares containers and volumes. -p and COMPOSE_PROJECT_NAME still override it.
+# "backend" shares containers and volumes. -p and COMPOSE_PROJECT_NAME still override it;
+# a second stack on the same machine needs that and its own host ports (.env.example).
 name: liteend
 
 x-common-logging: &common-logging
@@ -182,9 +183,9 @@ services:
     ports:
       # 3900 = S3 API, the S3_ENDPOINT of an app started outside docker;
       # 3902 = web endpoint, where the public file links are served from.
-      # Both ports also appear in .env.example — change them together.
-      - "127.0.0.1:3900:3900"
-      - "127.0.0.1:3902:3902"
+      # A moved host port must move in S3_ENDPOINT / S3_PUBLIC_BASE_URL too.
+      - "127.0.0.1:${S3_API_PORT:-3900}:3900"
+      - "127.0.0.1:${S3_WEB_PORT:-3902}:3902"
     networks:
       - liteend-net
     logging: *common-logging

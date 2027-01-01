@@ -42,6 +42,9 @@ Then open <http://localhost:4000/playground> (login: `admin` / `admin`).
 
 ---
 
+- **Two stacks on one machine** (a second checkout or git worktree, e.g. for parallel
+  agents): give the second one its own compose project name and host ports in its
+  `.env` — see the block at the top of `.env.example`.
 - **Dev login is mocked by default** (`OIDC_MOCK_ENABLED=true`) — no real token
   needed: you act as one built-in user with `USER` and `ADMIN`. To act as somebody
   else: [How you log in](#how-you-log-in-dev-vs-real).

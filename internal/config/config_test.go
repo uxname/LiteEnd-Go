@@ -373,6 +373,14 @@ func TestLoad_RejectsImpossibleLinkLifetimes(t *testing.T) {
 	}
 }
 
+// A fixed host port would stop a second dev stack from starting on the same machine.
+func TestDevComposeHostPortsAreOverridable(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../docker-compose.yml")
+	require.NoError(t, err)
+	require.NotRegexp(t, `(?m)^\s+- "127\.0\.0\.1:\d`, string(raw))
+}
+
 // A variable config reads but a compose file does not list never reaches the
 // container on a host without a .env, and the default silently applies.
 func TestEnvIsWiredEverywhere(t *testing.T) {
