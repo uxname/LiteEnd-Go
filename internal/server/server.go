@@ -8,11 +8,11 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"uuid"
 
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
-	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/uxname/liteend-go/internal/config"
@@ -81,7 +81,7 @@ func requestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get(chimw.RequestIDHeader)
 		if !clientRequestID.MatchString(id) {
-			id = uuid.NewString()
+			id = uuid.NewV4().String()
 		}
 		w.Header().Set(chimw.RequestIDHeader, id)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), chimw.RequestIDKey, id)))

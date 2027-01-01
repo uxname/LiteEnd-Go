@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+	"uuid"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -369,7 +369,7 @@ func (*Service) ProcessFile(originalFilename, mimetype string, body io.Reader) (
 // kept, for any proxy or CDN that types files by extension to serve as active
 // content.
 func objectKey(t time.Time, mimetype string) string {
-	return path.Join(relativeDir(t), uuid.NewString()+allowedMimeTypes[mimetype])
+	return path.Join(relativeDir(t), uuid.NewV4().String()+allowedMimeTypes[mimetype])
 }
 
 // boundedFilename cuts the client's filename — metadata only, it never reaches
