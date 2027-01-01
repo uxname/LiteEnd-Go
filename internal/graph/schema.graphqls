@@ -15,6 +15,16 @@ enum ProfileRole {
   USER
 }
 
+"One thing a caller may do; roles grant them (the map lives in the server code)."
+enum Permission {
+  "List other people's profiles."
+  PROFILES_VIEW
+  "Change roles, block and unblock people."
+  PROFILES_MANAGE
+  "The echo, debug and translation utilities."
+  DEV_TOOLS
+}
+
 "A user profile, created on first login from the OIDC subject."
 type Profile {
   "Unique profile identifier."
@@ -27,6 +37,8 @@ type Profile {
   oidcSub: String!
   "Roles granted to this profile; controls access to guarded operations."
   roles: [ProfileRole!]!
+  "What the roles allow; a client uses it to hide what the server would refuse."
+  permissions: [Permission!]!
   "URL of the profile avatar image, if set."
   avatarUrl: URL
   "Human-readable display name, if set."

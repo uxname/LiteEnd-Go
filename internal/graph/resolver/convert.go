@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/uxname/liteend-go/internal/auth"
 	"github.com/uxname/liteend-go/internal/db/sqlc"
 	"github.com/uxname/liteend-go/internal/graph/model"
 	"github.com/uxname/liteend-go/internal/profile"
@@ -20,6 +21,7 @@ func (r *Resolver) toModelProfile(ctx context.Context, p sqlc.Profile) *model.Pr
 		UpdatedAt:   p.UpdatedAt.Time,
 		OidcSub:     p.OidcSub,
 		Roles:       p.Roles,
+		Permissions: auth.PermissionsOf(p.Roles),
 		AvatarURL:   r.avatarLink(ctx, p.ID, p.AvatarUrl),
 		DisplayName: p.DisplayName,
 		Bio:         p.Bio,

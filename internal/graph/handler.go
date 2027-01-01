@@ -198,6 +198,8 @@ func newHandler(
 	present := newErrorPresenter(isProd)
 	srv.AroundOperations(refreshWebsocketUser(mw, present))
 	srv.AroundOperations(limitSubscriptions(present))
+	// After the refresh above, so a socket is judged by its user as of now.
+	srv.AroundFields(enforceAccess(fieldAccess))
 
 	// Charged first, before any parse or validation work: an operation that is
 	// then rejected (parse error, over a cap, over complexity) costs a unit too.

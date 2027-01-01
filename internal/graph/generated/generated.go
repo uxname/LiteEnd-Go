@@ -14,6 +14,7 @@ import (
 
 	"github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/introspection"
+	"github.com/uxname/liteend-go/internal/auth"
 	"github.com/uxname/liteend-go/internal/db/sqlc"
 	"github.com/uxname/liteend-go/internal/graph/model"
 	gqlparser "github.com/vektah/gqlparser/v2"
@@ -53,6 +54,7 @@ type ComplexityRoot struct {
 		DisplayName func(childComplexity int) int
 		ID          func(childComplexity int) int
 		OidcSub     func(childComplexity int) int
+		Permissions func(childComplexity int) int
 		Roles       func(childComplexity int) int
 		UpdatedAt   func(childComplexity int) int
 	}
@@ -183,6 +185,12 @@ func (e *executableSchema) Complexity(ctx context.Context, typeName, field strin
 		}
 
 		return e.ComplexityRoot.Profile.OidcSub(childComplexity), true
+	case "Profile.permissions":
+		if e.ComplexityRoot.Profile.Permissions == nil {
+			break
+		}
+
+		return e.ComplexityRoot.Profile.Permissions(childComplexity), true
 	case "Profile.roles":
 		if e.ComplexityRoot.Profile.Roles == nil {
 			break
@@ -359,6 +367,16 @@ enum ProfileRole {
   USER
 }
 
+"One thing a caller may do; roles grant them (the map lives in the server code)."
+enum Permission {
+  "List other people's profiles."
+  PROFILES_VIEW
+  "Change roles, block and unblock people."
+  PROFILES_MANAGE
+  "The echo, debug and translation utilities."
+  DEV_TOOLS
+}
+
 "A user profile, created on first login from the OIDC subject."
 type Profile {
   "Unique profile identifier."
@@ -371,6 +389,8 @@ type Profile {
   oidcSub: String!
   "Roles granted to this profile; controls access to guarded operations."
   roles: [ProfileRole!]!
+  "What the roles allow; a client uses it to hide what the server would refuse."
+  permissions: [Permission!]!
   "URL of the profile avatar image, if set."
   avatarUrl: URL
   "Human-readable display name, if set."
@@ -441,6 +461,8 @@ func (ec *executionContext) childFields_Profile(ctx context.Context, field graph
 		return ec.fieldContext_Profile_oidcSub(ctx, field)
 	case "roles":
 		return ec.fieldContext_Profile_roles(ctx, field)
+	case "permissions":
+		return ec.fieldContext_Profile_permissions(ctx, field)
 	case "avatarUrl":
 		return ec.fieldContext_Profile_avatarUrl(ctx, field)
 	case "displayName":
@@ -1002,6 +1024,29 @@ func (ec *executionContext) _Profile_roles(ctx context.Context, field graphql.Co
 }
 func (ec *executionContext) fieldContext_Profile_roles(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
 	return graphql.NewScalarFieldContext("Profile", field, false, false, "ProfileRole")
+}
+
+func (ec *executionContext) _Profile_permissions(ctx context.Context, field graphql.CollectedField, obj *model.Profile) (ret graphql.Marshaler) {
+	return graphql.ResolveField(
+		ctx,
+		ec.OperationContext,
+		field,
+		func(ctx context.Context, field graphql.CollectedField) (*graphql.FieldContext, error) {
+			return ec.fieldContext_Profile_permissions(ctx, field)
+		},
+		func(ctx context.Context) (any, error) {
+			return obj.Permissions, nil
+		},
+		nil,
+		func(ctx context.Context, selections ast.SelectionSet, v []auth.Permission) graphql.Marshaler {
+			return ec.marshalNPermission2ᚕgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋauthᚐPermissionᚄ(ctx, selections, v)
+		},
+		true,
+		true,
+	)
+}
+func (ec *executionContext) fieldContext_Profile_permissions(_ context.Context, field graphql.CollectedField) (fc *graphql.FieldContext, err error) {
+	return graphql.NewScalarFieldContext("Profile", field, false, false, "Permission")
 }
 
 func (ec *executionContext) _Profile_avatarUrl(ctx context.Context, field graphql.CollectedField, obj *model.Profile) (ret graphql.Marshaler) {
@@ -2561,6 +2606,11 @@ func (ec *executionContext) _Profile(ctx context.Context, sel ast.SelectionSet, 
 			if out.Values[i] == graphql.Null {
 				out.Invalids++
 			}
+		case "permissions":
+			out.Values[i] = ec._Profile_permissions(ctx, field, obj)
+			if out.Values[i] == graphql.Null {
+				out.Invalids++
+			}
 		case "avatarUrl":
 			out.Values[i] = ec._Profile_avatarUrl(ctx, field, obj)
 			if out.Values[i] == graphql.RequiredNull {
@@ -3107,6 +3157,51 @@ func (ec *executionContext) marshalNJSON2map(ctx context.Context, sel ast.Select
 		graphql.AddInvalidNullFromMarshaler(ctx, "JSON!")
 	}
 	return res
+}
+
+func (ec *executionContext) unmarshalNPermission2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋauthᚐPermission(ctx context.Context, v any) (auth.Permission, error) {
+	tmp, err := graphql.UnmarshalString(v)
+	res := auth.Permission(tmp)
+	return res, graphql.ErrorOnPath(ctx, err)
+}
+
+func (ec *executionContext) marshalNPermission2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋauthᚐPermission(ctx context.Context, sel ast.SelectionSet, v auth.Permission) graphql.Marshaler {
+	_ = sel
+	res := graphql.MarshalString(string(v))
+	if res == graphql.Null {
+		graphql.AddInvalidNullFromMarshaler(ctx, "Permission!")
+	}
+	return res
+}
+
+func (ec *executionContext) unmarshalNPermission2ᚕgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋauthᚐPermissionᚄ(ctx context.Context, v any) ([]auth.Permission, error) {
+	vSlice := graphql.CoerceList(v)
+	var err error
+	res := make([]auth.Permission, len(vSlice))
+	for i := range vSlice {
+		ctx := graphql.WithPathContext(ctx, graphql.NewPathWithIndex(i))
+		res[i], err = ec.unmarshalNPermission2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋauthᚐPermission(ctx, vSlice[i])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+func (ec *executionContext) marshalNPermission2ᚕgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋauthᚐPermissionᚄ(ctx context.Context, sel ast.SelectionSet, v []auth.Permission) graphql.Marshaler {
+	ret := graphql.MarshalSliceConcurrently(ctx, len(v), 0, false, func(ctx context.Context, i int) graphql.Marshaler {
+		fc := graphql.GetFieldContext(ctx)
+		fc.Result = &v[i]
+		return ec.marshalNPermission2githubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋauthᚐPermission(ctx, sel, v[i])
+	})
+
+	for _, e := range ret {
+		if e == graphql.Null {
+			return graphql.Null
+		}
+	}
+
+	return ret
 }
 
 func (ec *executionContext) marshalNProfile2ᚖgithubᚗcomᚋuxnameᚋliteendᚑgoᚋinternalᚋgraphᚋmodelᚐProfile(ctx context.Context, sel ast.SelectionSet, v *model.Profile) graphql.Marshaler {

@@ -1,11 +1,10 @@
 // Package auth handles OIDC/JWT verification, the authenticated-user context,
-// HTTP middleware, and role-based guards used by resolvers and REST handlers.
+// HTTP middleware, and the permissions the GraphQL gate and handlers check.
 package auth
 
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/uxname/liteend-go/internal/db/sqlc"
 )
@@ -13,7 +12,7 @@ import (
 // ErrUnauthenticated is returned when no authenticated user is present.
 var ErrUnauthenticated = errors.New("unauthenticated")
 
-// ErrForbidden is returned when the user lacks a required role.
+// ErrForbidden is returned when the user lacks a required permission.
 var ErrForbidden = errors.New("forbidden")
 
 // ErrUnavailable is returned when the caller sent credentials that could not be
@@ -51,16 +50,4 @@ func Require(ctx context.Context) (*sqlc.Profile, error) {
 		return nil, err
 	}
 	return nil, ErrUnauthenticated
-}
-
-// RequireRole returns the profile if it holds the given role, else an error.
-func RequireRole(ctx context.Context, role sqlc.ProfileRole) (*sqlc.Profile, error) {
-	p, err := Require(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if slices.Contains(p.Roles, role) {
-		return p, nil
-	}
-	return nil, ErrForbidden
 }

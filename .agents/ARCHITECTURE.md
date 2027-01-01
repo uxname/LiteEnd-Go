@@ -38,8 +38,24 @@ When you add an `internal/*` package, place it in the right component in
 ## Auth
 
 The authenticated user lives in `context.Context` (`auth.WithUser` /
-`auth.UserFromContext`). Enforce access in resolvers with `auth.Require(ctx)` /
-`auth.RequireRole(ctx, role)`. **Roles come from the DB profile, not the token.**
+`auth.UserFromContext`). **Roles come from the DB profile, not the token.**
+
+GraphQL is closed by default ([ADR-0007](../docs/adr/0007-permissions-in-code-and-graphql-closed-by-default.md)):
+
+- **A new Query, Mutation or Subscription field** gets a line in `fieldAccess`
+  (`internal/graph/access.go`): `public`, `signedIn` or `needs(auth.Permission…)`.
+  Without it the field is refused and `task test` fails. Do not repeat that check in
+  the resolver; `auth.Require(ctx)` there only tells you who is calling.
+- **A new permission** is a constant and a line in `permissionRoles`
+  (`internal/auth/permissions.go`) plus a value of the GraphQL `Permission` enum.
+- **A new role** is a migration with `ALTER TYPE profile_role ADD VALUE` (the value
+  cannot be used in that same migration), the GraphQL `ProfileRole` enum and its
+  lines in `permissionRoles`.
+- **"The owner, or a permission"** is the resolver's job, after the table let a signed-in
+  caller through: `obj.OwnerID == user.ID` or `auth.RequirePermission(ctx, p)`.
+- **A nested field** is not in the table: if it needs more than the root fields that
+  reach it, it checks itself.
+- **REST** routes use `RequireAuth` and, if needed, `auth.RequirePermission`.
 
 ## Errors
 

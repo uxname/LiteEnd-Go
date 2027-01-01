@@ -284,14 +284,7 @@ func TestAddTestJob_EnqueueError(t *testing.T) {
 	require.False(t, ok)
 }
 
-// --- Echo (admin-only, present on both mutation and query) ---
-
-func TestEchoMutation_ForbiddenForNonAdmin(t *testing.T) {
-	t.Parallel()
-	r := &resolver.Resolver{Log: discardLog()}
-	_, err := r.Mutation().Echo(userCtx(), "x")
-	require.ErrorIs(t, err, auth.ErrForbidden)
-}
+// --- Echo (the gate in internal/graph refuses non-admins; present on both mutation and query) ---
 
 func TestEchoMutation_AdminEchoesText(t *testing.T) {
 	t.Parallel()
@@ -299,13 +292,6 @@ func TestEchoMutation_AdminEchoesText(t *testing.T) {
 	out, err := r.Mutation().Echo(adminCtx(), "hello")
 	require.NoError(t, err)
 	require.Equal(t, "hello", out)
-}
-
-func TestEchoQuery_ForbiddenForNonAdmin(t *testing.T) {
-	t.Parallel()
-	r := &resolver.Resolver{Log: discardLog()}
-	_, err := r.Query().Echo(userCtx(), "x")
-	require.ErrorIs(t, err, auth.ErrForbidden)
 }
 
 func TestEchoQuery_AdminEchoesText(t *testing.T) {
@@ -335,13 +321,6 @@ func TestMe_ReturnsAuthenticatedProfile(t *testing.T) {
 
 // --- TestTranslation (admin-only query) ---
 
-func TestTestTranslation_ForbiddenForNonAdmin(t *testing.T) {
-	t.Parallel()
-	r := &resolver.Resolver{Log: discardLog()}
-	_, err := r.Query().TestTranslation(userCtx(), "bob")
-	require.ErrorIs(t, err, auth.ErrForbidden)
-}
-
 func TestTestTranslation_UnavailableWhenNoTranslator(t *testing.T) {
 	t.Parallel()
 	r := &resolver.Resolver{Log: discardLog()}
@@ -358,13 +337,6 @@ func TestTestTranslation_ReturnsTranslated(t *testing.T) {
 }
 
 // --- Debug (admin-only query) ---
-
-func TestDebug_ForbiddenForNonAdmin(t *testing.T) {
-	t.Parallel()
-	r := &resolver.Resolver{Log: discardLog()}
-	_, err := r.Query().Debug(userCtx())
-	require.ErrorIs(t, err, auth.ErrForbidden)
-}
 
 func TestDebug_ReturnsTotalUsers(t *testing.T) {
 	t.Parallel()

@@ -16,7 +16,6 @@ import (
 
 	"github.com/uxname/liteend-go/internal/auth"
 	"github.com/uxname/liteend-go/internal/config"
-	"github.com/uxname/liteend-go/internal/db/sqlc"
 	"github.com/uxname/liteend-go/internal/graph/generated"
 	"github.com/uxname/liteend-go/internal/graph/model"
 	"github.com/uxname/liteend-go/internal/profile"
@@ -78,11 +77,10 @@ func (r *mutationResolver) AddTestJob(ctx context.Context, message string) (bool
 	return true, nil
 }
 
-// Echo is the resolver for the echo field (ADMIN only).
+// Echo is the resolver for the echo field.
+//
+//nolint:revive // gqlgen names the context parameter, used or not
 func (r *mutationResolver) Echo(ctx context.Context, text string) (string, error) {
-	if _, err := auth.RequireRole(ctx, sqlc.ProfileRoleADMIN); err != nil {
-		return "", err
-	}
 	return text, nil
 }
 
@@ -95,28 +93,24 @@ func (r *queryResolver) Me(ctx context.Context) (*model.Profile, error) {
 	return r.toModelProfile(ctx, *user), nil
 }
 
-// TestTranslation is the resolver for the testTranslation field (ADMIN only).
+// TestTranslation is the resolver for the testTranslation field.
 func (r *queryResolver) TestTranslation(ctx context.Context, username string) (string, error) {
-	if _, err := auth.RequireRole(ctx, sqlc.ProfileRoleADMIN); err != nil {
-		return "", err
-	}
 	if r.I18n == nil {
 		return "", errors.New("service unavailable")
 	}
 	return r.I18n.Translate(ctx, "hello", map[string]string{"username": username}), nil
 }
 
-// Echo is the resolver for the echo field (ADMIN only).
+// Echo is the resolver for the echo field.
+//
+//nolint:revive // gqlgen names the context parameter, used or not
 func (r *queryResolver) Echo(ctx context.Context, text string) (string, error) {
-	if _, err := auth.RequireRole(ctx, sqlc.ProfileRoleADMIN); err != nil {
-		return "", err
-	}
 	return text, nil
 }
 
-// Debug is the resolver for the debug field (ADMIN only).
+// Debug is the resolver for the debug field.
 func (r *queryResolver) Debug(ctx context.Context) (map[string]any, error) {
-	requester, err := auth.RequireRole(ctx, sqlc.ProfileRoleADMIN)
+	requester, err := auth.Require(ctx)
 	if err != nil {
 		return nil, err
 	}

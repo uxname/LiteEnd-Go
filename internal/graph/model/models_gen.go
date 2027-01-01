@@ -5,6 +5,7 @@ package model
 import (
 	"time"
 
+	"github.com/uxname/liteend-go/internal/auth"
 	"github.com/uxname/liteend-go/internal/db/sqlc"
 )
 
@@ -23,6 +24,8 @@ type Profile struct {
 	OidcSub string `json:"oidcSub"`
 	// Roles granted to this profile; controls access to guarded operations.
 	Roles []sqlc.ProfileRole `json:"roles"`
+	// What the roles allow; a client uses it to hide what the server would refuse.
+	Permissions []auth.Permission `json:"permissions"`
 	// URL of the profile avatar image, if set.
 	AvatarURL *string `json:"avatarUrl,omitempty"`
 	// Human-readable display name, if set.

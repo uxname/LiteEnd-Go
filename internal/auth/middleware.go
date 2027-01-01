@@ -47,7 +47,7 @@ func NewMiddleware(v *Verifier, p Profiles, mockEnabled bool) *Middleware {
 
 // Optional attaches the authenticated user to the context when a valid token
 // (or mock identity) is present, but never rejects the request. Enforcement is
-// left to resolver/route guards (Require / RequireRole / RequireAuth).
+// left to the GraphQL gate, resolvers and route guards (Require / RequirePermission / RequireAuth).
 func (m *Middleware) Optional(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Optional never rejects (enforcement is left to resolver guards), but the

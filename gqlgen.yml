@@ -28,5 +28,7 @@ models:
     model: github.com/99designs/gqlgen/graphql.Map
   URL:
     model: github.com/99designs/gqlgen/graphql.String
+  Permission:
+    model: github.com/uxname/liteend-go/internal/auth.Permission
   ProfileRole:
     model: github.com/uxname/liteend-go/internal/db/sqlc.ProfileRole
