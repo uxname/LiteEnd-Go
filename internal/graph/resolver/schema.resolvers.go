@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -59,6 +60,9 @@ func (r *mutationResolver) AddTestJob(ctx context.Context, message string) (bool
 	user, err := auth.Require(ctx)
 	if err != nil {
 		return false, err
+	}
+	if strings.ContainsRune(message, 0) { // Postgres jsonb cannot hold it
+		return false, badInput("message must not contain a null character")
 	}
 	if utf8.RuneCountInString(message) > config.TestJobMessageMaxLen {
 		return false, badInput(fmt.Sprintf("message must be at most %d characters", config.TestJobMessageMaxLen))

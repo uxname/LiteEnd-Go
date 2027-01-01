@@ -172,3 +172,13 @@ func TestLists_StoreErrors(t *testing.T) {
 	_, err = r.Query().ProfilePage(adminCtx(), nil, nil, nil, nil)
 	require.Error(t, err)
 }
+
+// A query sent with GET can hold raw bytes that Postgres refuses as text.
+func TestProfiles_RejectASearchThatIsNotText(t *testing.T) {
+	t.Parallel()
+	for _, search := range []string{"a\x00b", "a\xffb"} {
+		_, err := listResolver(&fakeAdmin{}).Query().
+			ProfilePage(adminCtx(), nil, nil, &model.ProfileFilter{Search: &search}, nil)
+		require.Equal(t, "BAD_USER_INPUT", errorCode(t, err), "%q", search)
+	}
+}

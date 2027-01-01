@@ -760,3 +760,15 @@ func errorCode(t *testing.T, err error) string {
 	code, _ := gqlErr.Extensions["code"].(string)
 	return code
 }
+
+// Postgres refuses a null character in the job's jsonb: a client fault, not ours.
+func TestAddTestJob_RejectsANullCharacter(t *testing.T) {
+	t.Parallel()
+	q := &fakeEnqueuer{}
+	r := &resolver.Resolver{Queue: q, Log: discardLog()}
+
+	_, err := r.Mutation().AddTestJob(userCtx(), "a\x00b")
+
+	require.Equal(t, "BAD_USER_INPUT", errorCode(t, err))
+	require.Empty(t, q.calls)
+}

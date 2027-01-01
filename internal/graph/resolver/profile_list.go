@@ -36,8 +36,8 @@ func profileListParams(filter *model.ProfileFilter, by *model.ProfileOrder) (pro
 			p.Search = *filter.Search
 		}
 	}
-	if utf8.RuneCountInString(p.Search) > config.ListSearchMaxLen || strings.ContainsRune(p.Search, 0) {
-		return profile.ListParams{}, "", badInput("search is too long or holds a null character")
+	if utf8.RuneCountInString(p.Search) > config.ListSearchMaxLen || strings.ContainsRune(p.Search, 0) || !utf8.ValidString(p.Search) {
+		return profile.ListParams{}, "", badInput("search is too long, holds a null character or is not UTF-8")
 	}
 	return p, string(order.Field) + " " + string(order.Direction), nil
 }
