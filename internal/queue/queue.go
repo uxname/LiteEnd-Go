@@ -76,11 +76,13 @@ type Queue struct {
 
 // New builds the queue. Nothing runs until Start. Enqueueing writes through api,
 // the pool of the requests; the workers, and River itself, use only own, so that
-// a busy queue cannot take the connections requests need.
-func New(api, own *db.DB, log *slog.Logger) (*Queue, error) {
+// a busy queue cannot take the connections requests need. statsEvery is the
+// period of the profile statistics job.
+func New(api, own *db.DB, log *slog.Logger, statsEvery time.Duration) (*Queue, error) {
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &testWorker{})
 	river.AddWorker(workers, &welcomeWorker{})
+	river.AddWorker(workers, &profileStatsWorker{queries: own.Queries})
 
 	client, err := river.NewClient(riverpgxv5.New(own.Pool), &river.Config{
 		Queues:                      map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: concurrency}},
@@ -89,6 +91,7 @@ func New(api, own *db.DB, log *slog.Logger) (*Queue, error) {
 		Logger:                      log,
 		Middleware:                  []rivertype.Middleware{&jobContext{log: log}},
 		ErrorHandler:                &errorHandler{log: log},
+		PeriodicJobs:                []*river.PeriodicJob{scheduled(statsEvery, ProfileStatsArgs{})},
 		JobTimeout:                  jobTimeout,
 		RescueStuckJobsAfter:        RescueAfter,
 		SoftStopTimeout:             softStopTimeout,

@@ -153,6 +153,26 @@ promise the event arrives.
 - A domain package that enqueues declares the narrow interface it needs
   (`type Enqueuer interface { … }`); `internal/app` wires it to the queue.
 
+**A scheduled job**: copy `periodic.go`: args, worker, and in `queue.New` one
+`river.AddWorker` line and one `scheduled(period, Args{})` entry in `PeriodicJobs`.
+
+- **Once per slot across copies.** Only the elected leader enqueues, and the unique key
+  per period covers a change of leader.
+- **A missed slot stays missed.** The schedule lives in the leader's memory: if no copy is
+  up, or the leader changes, at the moment of the slot, that run does not happen and
+  nothing records it. Durable schedules are River Pro, which the template does not use.
+  So make the job do "everything due until now", not "the work of this hour": the next
+  run then covers the gap. Do not set `RunOnStart` to catch up: finished rows are deleted
+  after a minute, so every deploy would run the job again.
+- **Time zone: UTC.** Slots are multiples of the period counted in UTC: `time.Hour` fires
+  on the hour, `24 * time.Hour` at 00:00 UTC. A time of day elsewhere ("03:00 in Berlin")
+  needs a cron schedule: add `github.com/robfig/cron/v3`, pass
+  `cron.ParseStandard("CRON_TZ=Europe/Berlin 0 3 * * *")` to `river.NewPeriodicJob`, and
+  set `ByPeriod` to an hour, shorter than the gap between two runs.
+- **Tests**: call the worker's `Work` directly; check the schedule's `Next` on fixed
+  times; `TestPeriodicJob_RunsOncePerSlot` (`test/queue_test.go`) runs two copies with a
+  one-second period.
+
 **Upgrading River**: if `TestRiverMigrationsAreUpToDate` fails, run
 `task migration:river version=<n>` for each new version and commit the files. Never edit
 them. Do not use River's own `migrate-up`: goose owns the schema.
@@ -199,7 +219,7 @@ them. Do not use River's own `migrate-up`: goose owns the schema.
   `task gen` → use `database.Queries.<Name>`.
 - **A new enum/array column** → add a migration; if it's an enum, register its type
   in `internal/db/enums.go` so pgx can decode arrays.
-- **A background job** → [Background jobs](#background-jobs).
+- **A background or scheduled job** → [Background jobs](#background-jobs).
 - **An external service** (server code calling someone's API) → copy `billing` from
   `internal/httpclient/example_test.go` into a package of its own: the consumer declares
   the interface, `internal/app` builds one client per service, URL and key come from config.

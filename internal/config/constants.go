@@ -70,6 +70,9 @@ const (
 	// connection listens for new jobs, the rest serve River and the handlers.
 	QueueDBPoolMax = 5
 
+	// ProfileStatsInterval is the period of the example periodic job.
+	ProfileStatsInterval = time.Hour
+
 	// TestJobMessageMaxLen bounds an addTestJob message (it becomes queue data).
 	TestJobMessageMaxLen = 512
 	// TestJobsPerMinute is each user's addTestJob budget.

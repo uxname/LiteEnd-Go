@@ -97,7 +97,7 @@ Read [AGENTS.md](AGENTS.md) once you want the deeper "why" behind the rules.
 | GraphQL | `me`, `updateProfile`, `addTestJob`, admin-only `debug`/`echo`/`testTranslation`, and a `profileUpdated` live subscription (WebSocket) |
 | REST | `POST /upload` (login required, images only, ≤5 MB, ≤10 files; the file goes to object storage and you get a link back, signed and short-lived by default), plus the probes `GET /livez` and `GET /readyz` |
 | Login | OIDC/JWT checked against the provider's keys (JWKS); creates a profile on first login; roles come from the database; dev mock mode |
-| Jobs | River: a "test" job with retries and de-duplication, a welcome job written in one transaction with the new profile (dashboard: River UI) |
+| Jobs | River: a "test" job with retries and de-duplication, a welcome job written in one transaction with the new profile, an hourly periodic job (dashboard: River UI) |
 | Translations | en/ru, chosen by the `Accept-Language` header, English as fallback |
 | Logs | structured JSON logs that hide secrets and include a request id |
 

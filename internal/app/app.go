@@ -75,7 +75,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		return nil, err
 	}
 	app.cleanup = append(app.cleanup, queueDB.Close)
-	jobs, err := queue.New(database, queueDB, log)
+	jobs, err := queue.New(database, queueDB, log, config.ProfileStatsInterval)
 	if err != nil {
 		app.Close()
 		return nil, err

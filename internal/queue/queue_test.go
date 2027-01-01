@@ -115,6 +115,12 @@ func TestErrorHandler_LogsAtError(t *testing.T) {
 	}
 }
 
+func TestAlignedSchedule_IsWallClock(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 1, 1, 10, 17, 30, 0, time.UTC)
+	require.Equal(t, time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC), alignedSchedule(time.Hour).Next(at))
+}
+
 // Upgrading River can add a table change. It reaches the database only through a
 // goose migration, and nothing at run time would say that one is missing.
 func TestRiverMigrationsAreUpToDate(t *testing.T) {
