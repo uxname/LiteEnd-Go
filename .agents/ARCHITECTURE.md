@@ -152,6 +152,16 @@ promise the event arrives.
   - A **scheduled** job: every copy of the app would run its own scheduler, so each
     task it enqueues needs a fixed `asynq.TaskID` per run (or `asynq.Unique`), or it
     runs once per copy.
+- **An external service** (server code calling someone's API) → copy `billing` from
+  `internal/httpclient/example_test.go` into a package of its own: the consumer declares
+  the interface, `internal/app` builds one client per service, URL and key come from config.
+  Never `http.Get` or your own `http.Client`; no GraphQL field or request takes the URL.
+  `Path` is logged, so no secrets or personal data in it. A write gets an `IdempotencyKey`
+  only if the service honours it. `TrustedHosts` is for a service in your own network.
+  The request id is forwarded from the request's context; a queue job's context does not
+  hold it, so set it there:
+  `context.WithValue(ctx, middleware.RequestIDKey, payload.RequestID)` (chi).
+  Why: [ADR-0007](../docs/adr/0007-external-calls-go-through-one-client.md).
 - **An env variable** → `internal/config/config.go` → `.env.example` → `environment:` of
   **both** compose files (`TestEnvIsWiredEverywhere` fails otherwise). A required one gets
   `:?` in the prod compose and a dummy in `task compose:check`. If the frontend or the
