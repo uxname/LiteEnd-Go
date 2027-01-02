@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	stdlog "log"
 	"log/slog"
 	"mime/multipart"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
+	tclog "github.com/testcontainers/testcontainers-go/log"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -88,32 +91,55 @@ func TestMain(m *testing.M) {
 		runDoomedWorker(name)
 	}
 	ctx := context.Background()
+	// Container progress lines would bury the one line that says what failed.
+	tclog.SetDefault(stdlog.New(io.Discard, "", 0))
 
-	pgC, err := tcpostgres.Run(
-		ctx, "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
-		tcpostgres.WithDatabase("postgres"),
-		tcpostgres.WithUsername("postgres"),
-		tcpostgres.WithPassword(pgPassword),
-		testcontainers.WithWaitStrategy(
-			wait.ForListeningPort("5432/tcp").WithStartupTimeout(60*time.Second),
-		),
+	// The three start side by side: one after another they are the bulk of the
+	// package's setup.
+	var (
+		pgC *tcpostgres.PostgresContainer
+		rdC *tcredis.RedisContainer
+		s3C testcontainers.Container
+		wg  sync.WaitGroup
 	)
-	must(err)
-	rdC, err := tcredis.Run(ctx, "redis:8.12-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2")
-	must(err)
-	s3C, err := testcontainers.Run(
-		ctx, s3Image,
-		testcontainers.WithExposedPorts("3900/tcp"),
-		testcontainers.WithEnv(map[string]string{"GARAGE_RPC_SECRET": garageRPCSecret}),
-		testcontainers.WithFiles(testcontainers.ContainerFile{
-			Reader: strings.NewReader(garageConfig), ContainerFilePath: "/etc/garage.toml", FileMode: 0o644,
-		}),
-		testcontainers.WithWaitStrategy(
-			wait.ForListeningPort("3900/tcp").WithStartupTimeout(60*time.Second),
-		),
-	)
-	must(err)
-	must(initGarage(ctx, s3C))
+	wg.Go(func() {
+		var err error
+		pgC, err = tcpostgres.Run(
+			ctx, "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
+			tcpostgres.WithDatabase("postgres"),
+			tcpostgres.WithUsername("postgres"),
+			tcpostgres.WithPassword(pgPassword),
+			testcontainers.WithWaitStrategy(
+				wait.ForListeningPort("5432/tcp").WithStartupTimeout(60*time.Second),
+			),
+		)
+		must(err)
+	})
+	wg.Go(func() {
+		var err error
+		rdC, err = tcredis.Run(ctx, "redis:8.12-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2")
+		must(err)
+	})
+	wg.Go(func() {
+		var err error
+		s3C, err = testcontainers.Run(
+			ctx, s3Image,
+			testcontainers.WithExposedPorts("3900/tcp"),
+			testcontainers.WithEnv(map[string]string{"GARAGE_RPC_SECRET": garageRPCSecret}),
+			testcontainers.WithFiles(testcontainers.ContainerFile{
+				Reader: strings.NewReader(garageConfig), ContainerFilePath: "/etc/garage.toml", FileMode: 0o644,
+			}),
+			// The port opens before the node has written its key, which
+			// initGarage reads first.
+			testcontainers.WithWaitStrategy(wait.ForAll(
+				wait.ForListeningPort("3900/tcp"),
+				wait.ForExec([]string{"/garage", "node", "id", "-q"}),
+			).WithDeadline(60*time.Second)),
+		)
+		must(err)
+		must(initGarage(ctx, s3C))
+	})
+	wg.Wait()
 
 	pgHost, _ := pgC.Host(ctx)
 	pgPort, _ := pgC.MappedPort(ctx, "5432/tcp")
@@ -167,9 +193,13 @@ func TestMain(m *testing.M) {
 
 	server.Close()
 	appInst.Close()
-	_ = pgC.Terminate(ctx)
-	_ = rdC.Terminate(ctx)
-	_ = s3C.Terminate(ctx)
+	var stops sync.WaitGroup
+	for _, c := range []testcontainers.Container{pgC, rdC, s3C} {
+		// Killed, not stopped: a server that still has a client takes the
+		// whole grace period to leave, and nothing in it is kept.
+		stops.Go(func() { _ = c.Terminate(ctx, testcontainers.StopTimeout(0)) })
+	}
+	stops.Wait()
 	os.Exit(code)
 }
 
@@ -885,7 +915,8 @@ func TestLimiter_CancelledRequestIsStillCharged(t *testing.T) {
 func TestFrozenRedis_ProbeAnswersAndRequestsGoOn(t *testing.T) {
 	rdb := goredis.NewClient(&goredis.Options{Addr: net.JoinHostPort(os.Getenv("REDIS_HOST"), os.Getenv("REDIS_PORT"))})
 	t.Cleanup(func() { _ = rdb.Close() })
-	const pause = 3 * time.Second
+	// Longer than any limit below, and no longer: the cleanup sits it out.
+	const pause = 2 * time.Second
 	require.NoError(t, rdb.Do(t.Context(), "CLIENT", "PAUSE", pause.Milliseconds(), "ALL").Err())
 	thaw := time.Now().Add(pause)
 	t.Cleanup(func() { time.Sleep(time.Until(thaw)) })

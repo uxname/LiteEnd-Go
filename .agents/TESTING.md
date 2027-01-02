@@ -22,6 +22,20 @@ things about it:
   reported total (or that package's figure) moved.
 - How floors move (only up, in the same change): [CODING_STANDARDS.md](./CODING_STANDARDS.md#tests-and-coverage-floors).
 
+## While you work
+
+Run the narrowest thing that can fail, and read its exit status:
+
+```sh
+go test -race ./internal/profile                                          # one package
+go test -race ./internal/profile -run TestService_Update                  # one test
+go test -race -count=1 -tags=integration ./test -run 'TestA|TestB'        # integration: starts the containers, about 10 s
+```
+
+The full suite (`task test:cov`) runs every package and takes about a minute. Run it once,
+when everything above is green. If it fails, repeat the failing test alone with `-run`, not
+the suite.
+
 ## What new code must cover
 
 The success path **and** the key failure modes: auth/role denial, validation
@@ -35,8 +49,9 @@ explicitly.
   `task test` (race detector on). Put `t.Parallel()` at the top of each unit test
   (the linter enforces it); the exception is tests that call `t.Setenv`.
 - **Integration/e2e tests** live in `test/` behind the `//go:build integration` tag
-  and use **testcontainers-go** (real Postgres, Redis and Garage for S3). They run
-  sequentially (shared DB). Run with `task test:integration` (needs Docker).
+  and use **testcontainers-go** (real Postgres, Redis and Garage for S3). Tests
+  that use the shared app run one after another; a test with a database of its own
+  (`emptyDB`, `migratedDB`) is parallel. Run with `task test:integration` (needs Docker).
 - `queue`, `redis` and `db` need a live server: the integration suite covers them
   against real Postgres and Redis. A queue test that starts its own workers takes its own
   database (`emptyDB`), or the app's workers take its jobs.

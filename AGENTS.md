@@ -15,8 +15,11 @@ Commands are `task <name>` (`go-task <name>` on Arch Linux). Dev tools run as
 3. **Write to the standard.** Code, tests, log lines and commit messages follow
    [.agents/CODING_STANDARDS.md](./.agents/CODING_STANDARDS.md). Everything committed is
    English, whatever language the chat is in.
-4. **Done means green by exit status**, never by the tail of a pipeline: `task check`
-   and `task test:cov` both exit 0. Without Docker, run `task test` and say that
+4. **While you work, run only what you changed**: one package or one test, seconds
+   instead of a minute ([TESTING.md → While you work](./.agents/TESTING.md#while-you-work)).
+5. **Done means green by exit status**, never by the tail of a pipeline: `task check`
+   and `task test:cov` both exit 0, run once, at the end. Committing and pushing right
+   away? The hooks are that run. Without Docker, run `task test` and say that
    integration and coverage were skipped. A skipped step or a red test is reported with
    its output.
 

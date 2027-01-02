@@ -1,22 +1,17 @@
 //go:build integration
 
-// Migration tests need a real Postgres (advisory locks have no in-memory fake),
-// so they live behind the `integration` tag like the rest of the container-backed
-// suite. Run with: go test -tags=integration ./internal/db
-package db_test
+// Migration tests need a real Postgres: advisory locks have no in-memory fake.
+package test
 
 import (
 	"context"
 	"database/sql"
 	"log/slog"
-	"strconv"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/uxname/liteend-go/internal/config"
 	"github.com/uxname/liteend-go/internal/db"
 )
 
@@ -35,30 +30,7 @@ func TestC7_ConcurrentColdStartMigratesOnce(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-
-	pgC, err := tcpostgres.Run(ctx, "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
-		tcpostgres.WithDatabase("postgres"),
-		tcpostgres.WithUsername("postgres"),
-		tcpostgres.WithPassword("postgres"),
-		tcpostgres.BasicWaitStrategies(),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = pgC.Terminate(ctx) })
-
-	host, err := pgC.Host(ctx)
-	require.NoError(t, err)
-	port, err := pgC.MappedPort(ctx, "5432/tcp")
-	require.NoError(t, err)
-	portNum, err := strconv.Atoi(port.Port())
-	require.NoError(t, err)
-
-	cfg := &config.Config{
-		DatabaseHost:     host,
-		DatabasePort:     portNum,
-		DatabaseUser:     "postgres",
-		DatabasePassword: "postgres",
-		DatabaseName:     "postgres",
-	}
+	cfg := emptyDB(t, "cold_start")
 	log := slog.New(slog.DiscardHandler)
 
 	// Each replica gets its own Migrate call (its own *sql.DB and its own goose

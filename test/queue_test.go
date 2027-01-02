@@ -71,6 +71,7 @@ func count(t *testing.T, database *db.DB, query string, args ...any) int {
 
 // A new profile and its welcome job are one transaction.
 func TestProfileAndWelcomeJob_CommitOrRollBackTogether(t *testing.T) {
+	t.Parallel()
 	database := migratedDB(t, "welcome_tx")
 	store := newQueue(t, database, time.Hour).ProfileStore()
 	const profiles = "SELECT count(*) FROM profiles"
@@ -101,6 +102,7 @@ func TestProfileAndWelcomeJob_CommitOrRollBackTogether(t *testing.T) {
 // The same message from the same user is queued once; another user's is not
 // swallowed; a job that ran out of attempts can be enqueued again.
 func TestAddTestJob_Deduplicates(t *testing.T) {
+	t.Parallel()
 	database := migratedDB(t, "dedup")
 	q := newQueue(t, database, time.Hour)
 	const jobs = "SELECT count(*) FROM river_job WHERE kind = 'test'"
@@ -121,9 +123,9 @@ func TestAddTestJob_Deduplicates(t *testing.T) {
 
 // Two copies of the app declare the same periodic job; each period gets one.
 func TestPeriodicJob_RunsOncePerSlot(t *testing.T) {
+	t.Parallel()
 	database := migratedDB(t, "periodic")
 	const every = time.Second
-	start := time.Now()
 	for range 2 {
 		q := newQueue(t, database, every)
 		require.NoError(t, q.Start(t.Context()))
@@ -132,9 +134,10 @@ func TestPeriodicJob_RunsOncePerSlot(t *testing.T) {
 	const done = "SELECT count(*) FROM river_job WHERE kind = 'profile_stats' AND state = 'completed'"
 	require.Eventually(t, func() bool { return count(t, database, done) >= 3 }, 30*time.Second, 100*time.Millisecond)
 
-	total := count(t, database, "SELECT count(*) FROM river_job WHERE kind = 'profile_stats'")
-	periods := int(time.Since(start)/every) + 1
-	require.LessOrEqual(t, total, periods, "more jobs than periods: both copies enqueued")
+	// scheduled_at is the slot's nominal time, so no clock of the test's own,
+	// which also counted the wait for a leader, is needed.
+	require.Zero(t, count(t, database, "SELECT count(*) - count(DISTINCT floor(extract(epoch FROM scheduled_at))) "+
+		"FROM river_job WHERE kind = 'profile_stats'"), "two jobs for one period")
 }
 
 // A job enqueued over HTTP runs on the app's worker and keeps the request's id.
@@ -165,6 +168,7 @@ func TestAddTestJob_RunsWithTheRequestID(t *testing.T) {
 // River's migrations apply to a database that already holds the template's data,
 // and roll back without touching it.
 func TestRiverMigrations_KeepExistingData(t *testing.T) {
+	t.Parallel()
 	cfg := emptyDB(t, "upgrade")
 	sqlDB, err := sql.Open("pgx", cfg.DatabaseURL())
 	require.NoError(t, err)
@@ -213,8 +217,9 @@ func runDoomedWorker(name string) {
 
 // A process killed in the middle of a job leaves the row "running"; another copy
 // takes it back once RescueAfter has passed. The wait is skipped by moving the
-// attempt into the past.
+// attempt into the past, and by dropping the dead leader's lease.
 func TestJobOfADeadWorker_RunsAgain(t *testing.T) {
+	t.Parallel()
 	const name = "dead_worker"
 	database := migratedDB(t, name)
 	q := newQueue(t, database, time.Hour)
@@ -235,6 +240,9 @@ func TestJobOfADeadWorker_RunsAgain(t *testing.T) {
 		"UPDATE river_job SET attempted_at = attempted_at - make_interval(secs => $1) WHERE kind = 'test'",
 		(queue.RescueAfter + time.Second).Seconds())
 	require.NoError(t, err)
+	// Only the leader rescues, and the dead process still holds that lease.
+	_, err = database.Pool.Exec(t.Context(), "DELETE FROM river_leader")
+	require.NoError(t, err)
 	require.NoError(t, q.Start(t.Context()))
 	t.Cleanup(q.Stop)
 
@@ -250,6 +258,7 @@ func TestJobOfADeadWorker_RunsAgain(t *testing.T) {
 // Enqueueing uses the requests' pool, so a queue that holds every connection of
 // its own does not stop the API.
 func TestEnqueue_DoesNotWaitForTheQueuePool(t *testing.T) {
+	t.Parallel()
 	api := migratedDB(t, "own_pool")
 	cfg, err := config.Load()
 	require.NoError(t, err)

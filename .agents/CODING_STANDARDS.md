@@ -10,7 +10,8 @@ Holds for everything in this repo. Inside the LiteStack meta-repo it refines the
   Run the new test and see it go *red* on the missing behaviour (not on a compile
   error), then write code until it is green — done when you have seen both. Tests check
   behaviour, not lines.
-- **Run `task test:cov` before you finish.** When the measured coverage rose, raise the
+- **`task test:cov` runs once, when the work is finished**, not after every edit
+  ([TESTING.md → While you work](./TESTING.md#while-you-work)). When the measured coverage rose, raise the
   floors in `.testcoverage.yml` to just under the new numbers in the same change — a
   point or two of headroom, no more. A floor left below the real number is a hole new
   untested code can slip through.

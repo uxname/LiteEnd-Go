@@ -200,10 +200,13 @@ func TestRetries(t *testing.T) {
 		"post with key":   {method: http.MethodPost, key: "k", handler: status(503), attempts: 3},
 		"delete with key": {method: http.MethodDelete, key: "k", handler: status(503), attempts: 3},
 	} {
-		c, hits := serve(t, httpclient.Config{}, tc.handler)
-		err := c.Do(context.Background(), httpclient.Call{Method: tc.method, Path: "/", IdempotencyKey: tc.key})
-		require.Error(t, err, name)
-		assert.Equal(t, tc.attempts, hits.Load(), name)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel() // each retried case sits through the backoff
+			c, hits := serve(t, httpclient.Config{}, tc.handler)
+			err := c.Do(context.Background(), httpclient.Call{Method: tc.method, Path: "/", IdempotencyKey: tc.key})
+			require.Error(t, err)
+			assert.Equal(t, tc.attempts, hits.Load())
+		})
 	}
 }
 
